@@ -49,7 +49,7 @@
   font-size: 13px;
 }
 .life-table thead tr {
-  background: #221531;
+  background: #F5F0FF;
   border-bottom: 1px solid var(--line);
   font-size: 11px;
   font-weight: 800;
@@ -70,7 +70,7 @@
   background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
 }
 .life-table tfoot tr, .life-table tr.life-total {
-  background: #221531;
+  background: #F5F0FF;
   border-top: 1px solid var(--line);
   font-weight: 800;
 }
@@ -103,45 +103,45 @@
 }
 
 :root {
-  /* Reze Dark Plum & Violet Support Theme */
-  --bg: #18181B;
-  --bg2: #241736;
-  --cork-dot: rgba(67, 43, 94, 0.55);
-  --card: #2B1B3D;
-  --note-mint: #261B3B;
-  --note-yellow: #2D2338;
-  --note-sage: #241936;
-  --note-peach: #331D34;
-  --fg: #F8F9FA;
-  --muted: #C4B5D6;
-  --line: #432B5E;
-  --notebook-line: #37224E;
-  --margin-red: rgba(251, 113, 133, 0.35);
+  /* Reze Light Stationery Theme: Purple Primary + Warm White/Cream & Soft Yellow */
+  --bg: #FDFBF7;
+  --bg2: #F5F0FF;
+  --cork-dot: rgba(147, 51, 234, 0.12);
+  --card: #FFFFFF;
+  --note-mint: #F3E8FF;
+  --note-yellow: #FEF9C3;
+  --note-sage: #FAF5FF;
+  --note-peach: #FFF7ED;
+  --fg: #1E1B2E;
+  --muted: #6B5B82;
+  --line: #E5DCF2;
+  --notebook-line: #EDE6F7;
+  --margin-red: rgba(225, 29, 72, 0.25);
 
-  /* Accent: Reze Violet Purple (#A855F7) */
-  --accent: #A855F7;
-  --accent-hi: #C084FC;
-  --accent-soft: rgba(168, 85, 247, 0.16);
+  /* Accent: Reze Violet Purple (#7C3AED) */
+  --accent: #7C3AED;
+  --accent-hi: #6D28D9;
+  --accent-soft: rgba(124, 58, 237, 0.10);
   --accent-fg: #FFFFFF;
-  --pin-accent: #FB7185;
-  --tape-mint: rgba(168, 85, 247, 0.42);
-  --tape-gold: rgba(251, 191, 36, 0.45);
-  --tape-coral: rgba(251, 113, 133, 0.45);
-  --ring: rgba(168, 85, 247, 0.35);
+  --pin-accent: #E11D48;
+  --tape-mint: rgba(139, 92, 246, 0.28);
+  --tape-gold: rgba(245, 158, 11, 0.30);
+  --tape-coral: rgba(244, 63, 94, 0.28);
+  --ring: rgba(124, 58, 237, 0.22);
 
-  --ok: #34D399;
-  --ok-soft: rgba(52, 211, 153, 0.15);
-  --bad: #FB7185;
-  --bad-soft: rgba(251, 113, 133, 0.16);
-  --warn: #FBBF24;
-  --warn-soft: rgba(251, 191, 36, 0.16);
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.12);
+  --bad: #E11D48;
+  --bad-soft: rgba(225, 29, 72, 0.10);
+  --warn: #D97706;
+  --warn-soft: rgba(245, 158, 11, 0.14);
 
-  --me-a: #9333EA;
-  --me-b: #7E22CE;
-  --bot: #2B1B3D;
+  --me-a: #7C3AED;
+  --me-b: #6D28D9;
+  --bot: #FFFFFF;
 
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow: 0 2px 10px rgba(67, 43, 94, 0.06);
+  --shadow-lg: 0 8px 24px rgba(67, 43, 94, 0.10);
   --r: 6px;
   --font-hand: "Patrick Hand", cursive, system-ui;
 }
@@ -267,7 +267,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   position: fixed; top: 0; left: 0; bottom: 0; z-index: 40; width: var(--nav-w);
   display: flex; flex-direction: column; gap: 6px; padding: 16px 12px;
   background: var(--card); border-right: 1.5px solid var(--line);
-  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.28);
+  box-shadow: 4px 0 18px rgba(67, 43, 94, 0.05);
   transition: width .22s ease, transform .22s ease;
 }
 .sidenav-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 14px; margin-bottom: 6px; border-bottom: 1.5px dashed var(--line); }
@@ -344,7 +344,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   border-radius: 6px 6px 0 6px;
   padding: 22px 20px 20px;
   /* Dùng drop-shadow để bóng đổ ôm sát theo đường vát góc giấy đã cắt */
-  filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28));
+  filter: drop-shadow(2px 5px 8px rgba(67, 43, 94, 0.08));
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.28s ease;
   break-inside: avoid;
   margin-bottom: 22px;
@@ -360,17 +360,17 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   height: 22px;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--note-bg) 78%, var(--accent)) 50%,
+    color-mix(in srgb, var(--note-bg) 82%, var(--accent)) 50%,
     transparent 50%
   );
   border-top-left-radius: 5px;
-  box-shadow: -2px -2px 4px rgba(0, 0, 0, 0.18);
+  box-shadow: -2px -2px 4px rgba(67, 43, 94, 0.07);
   pointer-events: none;
 }
 
 .sticky-note:hover {
   transform: translateY(-6px) rotate(0deg) !important;
-  filter: drop-shadow(6px 14px 20px rgba(0, 0, 0, 0.36));
+  filter: drop-shadow(6px 12px 16px rgba(67, 43, 94, 0.13));
   z-index: 15;
 }
 
@@ -483,7 +483,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 /* Bố cục Trang chủ Bảng điều khiển (chỉ phần bảng chính của AI) */
 .board-main { max-width: 920px; margin: 0 auto; }
 .board-hero { padding: 28px 28px 22px; margin-bottom: 0; }
-.board-hero:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28)); }
+.board-hero:hover { transform: none !important; filter: drop-shadow(2px 5px 8px rgba(67, 43, 94, 0.08)); }
 .board-hero-head { justify-content: space-between; align-items: flex-start; border-bottom: 2px dashed var(--line); padding-bottom: 18px; }
 .board-edit-box { margin-top: 16px; padding: 16px; background: var(--bg); border-radius: 10px; border: 1.5px dashed var(--line); }
 .board-prompt-box { margin-top: 16px; padding: 14px 18px; background: color-mix(in srgb, var(--note-mint) 45%, transparent); border-left: 3px solid var(--accent); border-radius: 8px; }
@@ -604,7 +604,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 .auth-screen .hero h1 { font-size: 34px; margin-bottom: 4px; }
 .auth-screen .hero p { font-size: 14.5px; }
 .auth-screen .auth-card { width: 100%; margin-bottom: 14px; padding: 24px 24px 22px; }
-.auth-card:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28)); }
+.auth-card:hover { transform: none !important; filter: drop-shadow(2px 5px 8px rgba(67, 43, 94, 0.08)); }
 .auth-screen button:hover, .auth-screen button:active { transform: none; }
 .auth-actions {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 18px;
@@ -700,7 +700,7 @@ a.btn.primary:hover { background: var(--accent-hi); }
 .row-msg.grouped .avatar { background: transparent; }
 .bubble {
   max-width: min(640px, 78%); padding: 10px 14px 6px; border-radius: 16px 16px 16px 4px;
-  background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(67, 43, 94, 0.06);
 }
 .row-msg.mine .bubble { background: var(--me-b); border-color: var(--me-b); color: #fff; border-radius: 16px 16px 4px 16px; }
 .row-msg.theirs.grouped .bubble { border-top-left-radius: 6px; }
