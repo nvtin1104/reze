@@ -47,7 +47,7 @@ export function TasksPane({
   };
 
   return (
-    <div class="bento" style="max-width:720px">
+    <div class="bento">
       <div class="page-head" style="margin-bottom:4px">
         <h2 style="font-size:22px">Công việc</h2>
       </div>

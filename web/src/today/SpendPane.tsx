@@ -48,7 +48,7 @@ export function SpendPane({
   };
 
   return (
-    <div class="bento" style="max-width:760px">
+    <div class="bento">
       <div class="page-head" style="margin-bottom:4px">
         <h2 style="font-size:22px">Chi tiêu</h2>
         <button type="button" onClick={onGoWallets}><Icon name="wallet" size={15} /> Ví</button>

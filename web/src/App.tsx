@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, token, useHash } from "./api";
 import { Icon, IconName, Logo } from "./Icon";
 import { Board } from "./pages/Board";
@@ -119,6 +119,9 @@ export function App() {
   const [hash, go] = useHash();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);
+  // Keep visited routes mounted (hidden) so tab switches only toggle visibility.
+  const visited = useRef(new Set<string>(["today"]));
+  const [, bumpVisit] = useState(0);
 
   const refresh = async () => {
     const s = await api<SetupState>("/api/setup/state");
@@ -135,11 +138,32 @@ export function App() {
   useEffect(() => { setDrawer(false); }, [hash]);
   const [tab, sub] = hash.split("/");
   const cur = tab || "today";
+  if (cur !== "life" && !visited.current.has(cur)) {
+    visited.current.add(cur);
+  }
+  // Warm routes off the animation frame so first paint stays stable.
+  useEffect(() => {
+    if (!authed) return;
+    const warm = ["board", "notes", "todos", "chat", "journal", "files", "settings"];
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        if (cancelled) return;
+        let added = false;
+        for (const k of warm) {
+          if (!visited.current.has(k)) { visited.current.add(k); added = true; }
+        }
+        if (added) bumpVisit((n) => n + 1);
+      });
+    }, 1200);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [authed]);
   // Legacy #life overview/expenses → today/spend; wallets/stats keep dedicated shell
   useEffect(() => {
     if (cur === "life" && sub !== "wallets" && sub !== "stats") go("today/spend");
   }, [cur, sub]);
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(NAV_KEY, c ? "0" : "1"); } catch {} return !c; });
+  const seen = (k: string) => visited.current.has(k);
 
   if (!st || authed === null) return <div class="center"><div class="hero"><Logo size={56} /><p style="margin-top:14px">Đang tải…</p></div></div>;
   if ((st as any).error) return <div class="center"><div class="err">Không kết nối được Worker.</div></div>;
@@ -191,28 +215,64 @@ export function App() {
         <span class="mobile-title">{title}</span>
       </header>
       <div class="main-col">
-        {!st.done && cur !== "settings" && (
-          <div class="setup-banner">
+        {/* Keep banner mounted whenever setup incomplete — hiding on #settings was shifting the stage. */}
+        {!st.done && (
+          <div class={`setup-banner ${cur === "settings" ? "is-dim" : ""}`}>
             <Icon name="alert" size={18} />
             <span class="grow">Bot Telegram chưa được kết nối. Bạn vẫn dùng web bình thường.</span>
-            <button onClick={() => go("settings/setup")}>Thiết lập</button>
+            {cur !== "settings" && (
+              <button type="button" onClick={() => go("settings/setup")}>Thiết lập</button>
+            )}
           </div>
         )}
-        <main class={`page ${cur === "chat" ? "page-chat" : ""} ${cur === "today" ? "page-today" : ""}`} key={cur}>
-          {cur === "today" && (
-            <LazyToday
-              sub={sub}
-              onSub={(s) => go(s ? `today/${s}` : "today")}
-              onGo={go}
-            />
+        <main class="page">
+          {seen("today") && (
+            <div class={`page-pane pane-today ${cur === "today" ? "is-active" : ""}`} aria-hidden={cur !== "today"}>
+              <div class="page-constrain page-constrain-fill">
+                <LazyToday
+                  active={cur === "today"}
+                  sub={sub}
+                  onSub={(s) => go(s ? `today/${s}` : "today")}
+                  onGo={go}
+                />
+              </div>
+            </div>
           )}
-          {cur === "board" && <Board onGo={go} />}
-          {cur === "chat" && <Chat />}
-          {cur === "journal" && <Journal onGo={go} />}
-          {cur === "notes" && <Notes onGo={go} />}
-          {cur === "todos" && <Todos onGo={go} />}
-          {cur === "files" && <Files />}
-          {cur === "settings" && <Settings st={st} initial={sub} onSetup={refresh} />}
+          {seen("board") && (
+            <div class={`page-pane ${cur === "board" ? "is-active" : ""}`} aria-hidden={cur !== "board"}>
+              <div class="page-constrain"><Board onGo={go} /></div>
+            </div>
+          )}
+          {seen("chat") && (
+            <div class={`page-pane pane-chat ${cur === "chat" ? "is-active" : ""}`} aria-hidden={cur !== "chat"}>
+              <Chat />
+            </div>
+          )}
+          {seen("journal") && (
+            <div class={`page-pane ${cur === "journal" ? "is-active" : ""}`} aria-hidden={cur !== "journal"}>
+              <div class="page-constrain"><Journal onGo={go} /></div>
+            </div>
+          )}
+          {seen("notes") && (
+            <div class={`page-pane ${cur === "notes" ? "is-active" : ""}`} aria-hidden={cur !== "notes"}>
+              <div class="page-constrain"><Notes onGo={go} /></div>
+            </div>
+          )}
+          {seen("todos") && (
+            <div class={`page-pane ${cur === "todos" ? "is-active" : ""}`} aria-hidden={cur !== "todos"}>
+              <div class="page-constrain"><Todos onGo={go} /></div>
+            </div>
+          )}
+          {seen("files") && (
+            <div class={`page-pane ${cur === "files" ? "is-active" : ""}`} aria-hidden={cur !== "files"}>
+              <div class="page-constrain"><Files /></div>
+            </div>
+          )}
+          {seen("settings") && (
+            <div class={`page-pane ${cur === "settings" ? "is-active" : ""}`} aria-hidden={cur !== "settings"}>
+              <div class="page-constrain"><Settings st={st} initial={sub} onSetup={refresh} /></div>
+            </div>
+          )}
         </main>
       </div>
     </div>
@@ -245,11 +305,27 @@ function LazyLife({ sub, onSub, onBack }: { sub?: string; onSub: (s: string) => 
   return <Comp sub={sub} onSub={onSub} onBack={onBack} />;
 }
 
-function LazyToday({ sub, onSub, onGo }: { sub?: string; onSub: (s: string) => void; onGo: (tab: string) => void }) {
-  const [Comp, setComp] = useState<any>(null);
+/** Keep the today chunk warm so leaving/returning #today does not flash a loading shell. */
+let TodayMod: ((p: { active?: boolean; sub?: string; onSub: (s: string) => void; onGo: (tab: string) => void }) => any) | null = null;
+let todayLoad: Promise<void> | null = null;
+function ensureToday() {
+  if (TodayMod) return Promise.resolve();
+  if (!todayLoad) {
+    todayLoad = import("./today/TodayWorkspace").then((m) => { TodayMod = m.default; });
+  }
+  return todayLoad;
+}
+// Prefetch home chunk while the shell boots.
+if (typeof window !== "undefined") ensureToday().catch(() => {});
+
+function LazyToday({ active, sub, onSub, onGo }: {
+  active: boolean; sub?: string; onSub: (s: string) => void; onGo: (tab: string) => void;
+}) {
+  const [Comp, setComp] = useState<any>(() => TodayMod);
   useEffect(() => {
-    import("./today/TodayWorkspace").then((m) => setComp(() => m.default));
+    if (TodayMod) { setComp(() => TodayMod); return; }
+    ensureToday().then(() => setComp(() => TodayMod));
   }, []);
   if (!Comp) return <div class="muted" style="padding:40px;text-align:center">Đang mở Hôm nay…</div>;
-  return <Comp sub={sub} onSub={onSub} onGo={onGo} />;
+  return <Comp active={active} sub={sub} onSub={onSub} onGo={onGo} />;
 }
