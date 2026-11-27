@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS todos (
   ts        INTEGER NOT NULL,
   repeat     TEXT NOT NULL DEFAULT 'none', -- none | daily | weekdays | weekly:<mask>
   all_day    INTEGER NOT NULL DEFAULT 0,
+  priority   INTEGER NOT NULL DEFAULT 0, -- 0 = normal, 1 = urgent ("Gấp")
   client_id  TEXT,
   deleted_ms INTEGER,
   updated_ms INTEGER NOT NULL DEFAULT 0,

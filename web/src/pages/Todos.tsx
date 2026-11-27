@@ -16,6 +16,7 @@ type Todo = {
   done: number;
   repeat?: string;
   all_day?: number;
+  priority?: number;
   files?: number;
   images?: ImageThumb[];
   attachments?: Att[];
@@ -31,6 +32,7 @@ type Edit = {
   due: string;
   repeat: string;
   all_day: boolean;
+  priority: number;
   attachments: Att[];
 };
 
@@ -62,6 +64,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
   const [compAllDay, setCompAllDay] = useState(false);
   const [compColor, setCompColor] = useState<NoteColor>("ivory");
   const [compPinned, setCompPinned] = useState(false);
+  const [compPriority, setCompPriority] = useState(0);
   const [compFiles, setCompFiles] = useState<{ id: number; name: string; mime: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [savingComp, setSavingComp] = useState(false);
@@ -97,6 +100,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
     setCompAllDay(false);
     setCompColor("ivory");
     setCompPinned(false);
+    setCompPriority(0);
     setCompFiles([]);
   };
 
@@ -129,6 +133,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
           body: compBody,
           color: compColor,
           pinned: compPinned,
+          priority: compPriority,
           due_ts: inputToTs(compDue, tz),
           repeat: compRepeat,
           all_day: compAllDay,
@@ -160,6 +165,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
         due: tsToInput(t.due_ts, tz),
         repeat: t.repeat ?? "none",
         all_day: !!t.all_day,
+        priority: t.priority === 1 ? 1 : 0,
         attachments: t.attachments,
       });
     } catch (x) {
@@ -179,6 +185,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
       due_ts: inputToTs(ed.due, tz),
       repeat: ed.repeat,
       all_day: ed.all_day,
+      priority: ed.priority,
     };
     try {
       await api(`/api/todos/${ed.id}`, { method: "PUT", json: payload });
@@ -269,6 +276,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
 
           {(t.due_ts || (t.repeat && t.repeat !== "none")) && (
             <div class="row" style="gap:6px;margin-top:10px">
+              {t.priority === 1 && <span class="tag urgent">Gấp</span>}
               {t.due_ts && (
                 <span class={`tag ${late ? "bad" : ""}`}>
                   <Icon name="clock" size={12} /> {fmtTs(t.due_ts, tz)}{late ? " · quá hạn" : ""}
@@ -459,6 +467,13 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
                   <label class="toggle" style="margin:18px 0 0">
                     <input type="checkbox" checked={compAllDay} onChange={(e) => setCompAllDay((e.target as HTMLInputElement).checked)} /> Cả ngày
                   </label>
+                  <div style="min-width:120px">
+                    <label style="margin:0 0 4px">Ưu tiên</label>
+                    <select value={String(compPriority)} onChange={(e) => setCompPriority(Number((e.target as HTMLSelectElement).value))}>
+                      <option value="0">Thường</option>
+                      <option value="1">Gấp</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div class="keep-comp-foot">
@@ -485,7 +500,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
       {!list.length ? (
         <div class="keep-empty">
           <Icon name={filter === "trash" ? "trash" : filter === "archive" ? "archive" : "bell"} size={40} />
-          <div class="font-hand" style="font-size:24px">
+          <div style="font-size:18px;font-weight:700">
             {q || colorFilter
               ? "Không tìm thấy lời nhắc nào khớp bộ lọc"
               : filter === "archive"
@@ -564,6 +579,13 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
                 <label class="toggle" style="margin:18px 0 0">
                   <input type="checkbox" checked={ed.all_day} onChange={(e) => setEd({ ...ed, all_day: (e.target as HTMLInputElement).checked })} /> Cả ngày
                 </label>
+                <div style="min-width:120px">
+                  <label style="margin:0 0 4px">Ưu tiên</label>
+                  <select value={String(ed.priority)} onChange={(e) => setEd({ ...ed, priority: Number((e.target as HTMLSelectElement).value) })}>
+                    <option value="0">Thường</option>
+                    <option value="1">Gấp</option>
+                  </select>
+                </div>
               </div>
 
               <div style="margin-top:12px">

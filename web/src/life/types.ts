@@ -70,19 +70,20 @@ export type DashboardData = {
   meta: { categories: string[] };
 };
 
+/** Reze palette only — plum / bomb / emerald (+ soft mixes) */
 export const CAT_COLORS: Record<string, string> = {
-  "Ăn uống": "#10b981",
-  "Đi chợ": "#22c55e",
-  "Di chuyển": "#3b82f6",
-  "Nhà ở": "#6366f1",
-  "Hóa đơn": "#f59e0b",
-  "Mua sắm": "#ec4899",
-  "Sức khỏe": "#ef4444",
-  "Giải trí": "#8b5cf6",
-  "Học tập": "#06b6d4",
-  "Công việc": "#0ea5e9",
-  "Gia đình & Quà": "#f97316",
-  "Khác": "#64748b",
+  "Ăn uống": "#5D3E5E",
+  "Đi chợ": "#7A5A7B",
+  "Di chuyển": "#FF4C29",
+  "Nhà ở": "#C96B58",
+  "Hóa đơn": "#059669",
+  "Mua sắm": "#5D3E5E",
+  "Sức khỏe": "#FF4C29",
+  "Giải trí": "#7A5A7B",
+  "Học tập": "#059669",
+  "Công việc": "#4A314B",
+  "Gia đình & Quà": "#FF4C29",
+  "Khác": "#9A8A9B",
 };
 
 export function vnd(n: number): string {

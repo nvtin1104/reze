@@ -18,11 +18,14 @@ export type Todo = {
   ts: number;
   repeat: string; // none | daily | weekdays | weekly:<mask>
   all_day: number;
+  priority: number; // 0 = normal, 1 = urgent
   client_id: string | null;
   updated_ms: number;
   mod_ms: number;
   deleted_ms: number | null;
 };
+
+const normPriority = (v: unknown) => (Number(v) === 1 ? 1 : 0);
 
 export const isRepeat = (r: unknown): r is string => typeof r === "string" && /^(none|daily|weekdays|weekly:\d{1,3})$/.test(r);
 
@@ -31,6 +34,7 @@ export async function createTodo(
   p: {
     title: string; body?: string; color?: string; pinned?: boolean;
     due_ts?: number | null; remind_ts?: number | null; repeat?: string; all_day?: boolean;
+    priority?: number;
   },
   fileIds: number[] = [],
 ): Promise<Todo> {
@@ -39,10 +43,11 @@ export async function createTodo(
   const due = p.due_ts ?? null;
   const remind = p.remind_ts ?? due;
   const r = await c.env.DB.prepare(
-    "INSERT INTO todos(title,body,color,pinned,archived,due_ts,remind_ts,done,notified,ts,repeat,all_day,updated_ms,mod_ms) VALUES(?,?,?,?,0,?,?,0,0,?,?,?,?,?)",
+    "INSERT INTO todos(title,body,color,pinned,archived,due_ts,remind_ts,done,notified,ts,repeat,all_day,priority,updated_ms,mod_ms) VALUES(?,?,?,?,0,?,?,0,0,?,?,?,?,?,?)",
   ).bind(
     p.title.trim(), p.body ?? "", normColor(p.color), p.pinned ? 1 : 0,
-    due, remind, ts, isRepeat(p.repeat) ? p.repeat : "none", p.all_day ? 1 : 0, ms, ms,
+    due, remind, ts, isRepeat(p.repeat) ? p.repeat : "none", p.all_day ? 1 : 0,
+    normPriority(p.priority), ms, ms,
   ).run();
   const id = r.meta.last_row_id as number;
   for (const f of fileIds) await attach(c, "todo", id, f);
@@ -55,7 +60,7 @@ export async function updateTodo(
   p: {
     title?: string; body?: string; color?: string; pinned?: boolean; archived?: boolean;
     due_ts?: number | null; remind_ts?: number | null; done?: boolean;
-    repeat?: string; all_day?: boolean;
+    repeat?: string; all_day?: boolean; priority?: number;
   },
 ): Promise<boolean> {
   const cur = await c.env.DB.prepare("SELECT * FROM todos WHERE id=? AND deleted_ms IS NULL").bind(id).first<Todo>();
@@ -67,6 +72,7 @@ export async function updateTodo(
   const archived = p.archived !== undefined ? (p.archived ? 1 : 0) : cur.archived;
   const pinned = p.archived === true ? 0 : p.pinned !== undefined ? (p.pinned ? 1 : 0) : cur.pinned;
   const color = p.color !== undefined ? normColor(p.color) : normColor(cur.color);
+  const priority = p.priority !== undefined ? normPriority(p.priority) : normPriority(cur.priority);
   // Changing the reminder time re-arms the notification.
   let rearm = remind !== cur.remind_ts || (p.done === false && cur.done === 1);
   // Completing a repeating todo rolls it to its next occurrence instead of closing it.
@@ -76,14 +82,14 @@ export async function updateTodo(
   }
   const ms = nowMs();
   await c.env.DB.prepare(
-    "UPDATE todos SET title=?,body=?,color=?,pinned=?,archived=?,due_ts=?,remind_ts=?,done=?,notified=?,repeat=?,all_day=?,updated_ms=?,mod_ms=? WHERE id=?",
+    "UPDATE todos SET title=?,body=?,color=?,pinned=?,archived=?,due_ts=?,remind_ts=?,done=?,notified=?,repeat=?,all_day=?,priority=?,updated_ms=?,mod_ms=? WHERE id=?",
   ).bind(
     p.title !== undefined ? p.title.trim() || cur.title : cur.title,
     p.body !== undefined ? p.body : cur.body,
     color, pinned, archived,
     due, remind, done, rearm ? 0 : cur.notified, repeat,
     p.all_day !== undefined ? (p.all_day ? 1 : 0) : cur.all_day,
-    ms, ms, id,
+    priority, ms, ms, id,
   ).run();
   return true;
 }
@@ -131,7 +137,7 @@ export async function listTodos(
      FROM todos t WHERE ${where}
        AND (?1='' OR t.title LIKE ?2 OR t.body LIKE ?2)
        AND (?3='' OR t.color=?3)
-     ORDER BY t.pinned DESC, t.done ASC, CASE WHEN t.due_ts IS NULL THEN 1 ELSE 0 END, t.due_ts ASC, t.id DESC LIMIT ?4`,
+     ORDER BY t.priority DESC, t.pinned DESC, t.done ASC, CASE WHEN t.due_ts IS NULL THEN 1 ELSE 0 END, t.due_ts ASC, t.id DESC LIMIT ?4`,
   ).bind(q, like, col, limit).all<Todo & { files: number }>();
   const imgs = await loadImageMap(c, "todo", results.map((t) => t.id));
   return results.map((t) => ({ ...t, images: imgs.get(t.id) ?? [] }));

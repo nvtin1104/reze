@@ -351,12 +351,14 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
   if (p === "/api/todos" && method === "POST") {
     const b = (await req.json()) as {
       title?: string; body?: string; color?: string; pinned?: boolean;
-      due_ts?: number | null; remind_ts?: number | null; repeat?: string; all_day?: boolean; file_ids?: number[];
+      due_ts?: number | null; remind_ts?: number | null; repeat?: string; all_day?: boolean;
+      priority?: number; file_ids?: number[];
     };
     if (!(b.title ?? "").trim()) return json({ error: "Thiếu tiêu đề" }, 400);
     const t = await createTodo(c, {
       title: b.title!, body: b.body, color: b.color, pinned: b.pinned,
       due_ts: b.due_ts, remind_ts: b.remind_ts, repeat: b.repeat, all_day: b.all_day,
+      priority: b.priority,
     }, b.file_ids ?? []);
     return json({ ok: true, todo: await getTodo(c, t.id) });
   }

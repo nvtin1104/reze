@@ -44,7 +44,7 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
     return (
       <div class="empty">
         <Icon name="sparkle" size={36} />
-        <div class="font-hand" style="font-size:22px">Đang chuẩn bị bảng điều khiển…</div>
+        <div style="font-size:16px;font-weight:600">Đang chuẩn bị bảng điều khiển…</div>
       </div>
     );
   }
@@ -164,7 +164,7 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
           </div>
         ) : (
           <div class="board-prompt-box">
-            <div class="font-hand" style="font-size:20px;color:var(--accent)">
+            <div style="font-size:15px;font-weight:700;color:var(--accent)">
               “{settings.system_prompt || "Trợ lý cá nhân thông minh, hỗ trợ ghi chú, nhắc việc và giải đáp nhanh."}”
             </div>
           </div>
@@ -176,28 +176,28 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
             <Icon name="chat" size={22} />
             <div>
               <div class="muted" style="font-size:12px">Tin nhắn</div>
-              <div class="font-hand" style="font-size:24px;font-weight:700;line-height:1.1">{status?.counts?.m ?? 0} lượt</div>
+              <div style="font-size:22px;font-weight:800;line-height:1.1;letter-spacing:-0.02em">{status?.counts?.m ?? 0} lượt</div>
             </div>
           </div>
           <div class="stat-stamp" style="cursor:pointer" onClick={() => onGo("notes")}>
             <Icon name="note" size={22} />
             <div>
               <div class="muted" style="font-size:12px">Ghi chú</div>
-              <div class="font-hand" style="font-size:24px;font-weight:700;line-height:1.1">{status?.counts?.n ?? 0} tờ</div>
+              <div style="font-size:22px;font-weight:800;line-height:1.1;letter-spacing:-0.02em">{status?.counts?.n ?? 0} tờ</div>
             </div>
           </div>
-          <div class="stat-stamp" style="cursor:pointer" onClick={() => onGo("todos")}>
+          <div class="stat-stamp" style="cursor:pointer" onClick={() => onGo("today/tasks")}>
             <Icon name="todo" size={22} />
             <div>
               <div class="muted" style="font-size:12px">Việc đang mở</div>
-              <div class="font-hand" style="font-size:24px;font-weight:700;line-height:1.1">{status?.counts?.t ?? 0} việc</div>
+              <div style="font-size:22px;font-weight:800;line-height:1.1;letter-spacing:-0.02em">{status?.counts?.t ?? 0} việc</div>
             </div>
           </div>
           <div class="stat-stamp" style="cursor:pointer" onClick={() => onGo("files")}>
             <Icon name="folder" size={22} />
             <div>
               <div class="muted" style="font-size:12px">Tệp lưu trữ</div>
-              <div class="font-hand" style="font-size:24px;font-weight:700;line-height:1.1">{status?.counts?.f ?? 0} tệp</div>
+              <div style="font-size:22px;font-weight:800;line-height:1.1;letter-spacing:-0.02em">{status?.counts?.f ?? 0} tệp</div>
             </div>
           </div>
         </div>

@@ -81,7 +81,7 @@ export function Journal({ onGo }: { onGo: (tab: string) => void }) {
           <div class="journal-list">
             {visible.map((m) => (
               <div key={m.id} class="journal-entry">
-                <span class="font-hand" style={`font-size:18px;font-weight:700;color:${m.dir === "in" ? "var(--pin-accent)" : "var(--accent)"}`}>
+                <span style={`font-size:14px;font-weight:700;color:${m.dir === "in" ? "var(--pin-accent)" : "var(--accent)"}`}>
                   [{m.dir === "in" ? userName : botName} • {fmtTs(m.ts, tz)}]:{" "}
                 </span>
                 <span class="journal-text">{m.text}</span>

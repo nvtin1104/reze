@@ -58,7 +58,6 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
       </div>
       {tgOk && !usePw && (
         <div class="sticky-note note-ivory auth-card">
-          <div class="washi-tape mint" />
           <label style="margin-top:0">Đăng nhập bằng Telegram</label>
           <TgLogin onOk={onOk} />
         </div>
@@ -75,7 +74,6 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
       ) : (
         <>
           <form class="sticky-note note-ivory auth-card" onSubmit={submit}>
-            <div class="washi-tape gold" />
             <label style="margin-top:0">Mật khẩu đăng nhập</label>
             <div class="field-icon">
               <Icon name="lock" />
@@ -101,12 +99,12 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
 }
 
 const TABS: [string, string, IconName][] = [
+  ["today", "Hôm nay", "sparkle"],
   ["board", "Bảng AI", "board"],
   ["chat", "Trò chuyện", "chat"],
   ["journal", "Nhật ký", "book"],
   ["notes", "Ghi chú", "note"],
   ["todos", "Lời nhắc", "bell"],
-  ["life", "Chi tiêu", "wallet"],
   ["files", "Tệp", "folder"],
   ["settings", "Cài đặt", "settings"],
 ];
@@ -135,6 +133,12 @@ export function App() {
     return () => window.removeEventListener("reze-unauth", f);
   }, []);
   useEffect(() => { setDrawer(false); }, [hash]);
+  const [tab, sub] = hash.split("/");
+  const cur = tab || "today";
+  // Legacy #life overview/expenses → today/spend; wallets/stats keep dedicated shell
+  useEffect(() => {
+    if (cur === "life" && sub !== "wallets" && sub !== "stats") go("today/spend");
+  }, [cur, sub]);
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(NAV_KEY, c ? "0" : "1"); } catch {} return !c; });
 
   if (!st || authed === null) return <div class="center"><div class="hero"><Logo size={56} /><p style="margin-top:14px">Đang tải…</p></div></div>;
@@ -144,11 +148,13 @@ export function App() {
   if (!st.has_admin) return <Setup st={st} onChange={refresh} />;
   if (!authed) return <Login onOk={() => { setLoggedOut(false); refresh(); }} loggedOut={loggedOut} />;
 
-  const [tab, sub] = hash.split("/");
-  const cur = tab || "board";
-  if (cur === "life") {
-    return <LazyLife sub={sub} onSub={(s) => go(`life/${s}`)} onBack={() => go("board")} />;
+  if (cur === "life" && (sub === "wallets" || sub === "stats")) {
+    return <LazyLife sub={sub} onSub={(s) => go(`life/${s}`)} onBack={() => go("today/spend")} />;
   }
+  if (cur === "life") {
+    return <div class="muted" style="padding:40px;text-align:center">Đang chuyển tới Hôm nay…</div>;
+  }
+
   const title = TABS.find(([k]) => k === cur)?.[1] ?? "";
   const logout = () => {
     if (!confirm("Đăng xuất khỏi trang này?")) return;
@@ -160,7 +166,7 @@ export function App() {
       <div class="scrim" onClick={() => setDrawer(false)} />
       <aside class="sidenav" aria-label="Điều hướng">
         <div class="sidenav-head">
-          <div class="brand" onClick={() => go("board")} title="Reze">
+          <div class="brand" onClick={() => go("today")} title="Reze">
             <Logo size={34} />
             <span class="name">Reze</span>
           </div>
@@ -181,7 +187,7 @@ export function App() {
       </aside>
       <header class="mobilebar">
         <button class="icon ghost" aria-label="Mở menu" onClick={() => setDrawer(true)}><Icon name="menu" size={22} /></button>
-        <div class="brand" onClick={() => go("board")}><Logo size={30} /><span class="name">Reze</span></div>
+        <div class="brand" onClick={() => go("today")}><Logo size={30} /><span class="name">Reze</span></div>
         <span class="mobile-title">{title}</span>
       </header>
       <div class="main-col">
@@ -192,7 +198,14 @@ export function App() {
             <button onClick={() => go("settings/setup")}>Thiết lập</button>
           </div>
         )}
-        <main class={`page ${cur === "chat" ? "page-chat" : ""}`} key={cur}>
+        <main class={`page ${cur === "chat" ? "page-chat" : ""} ${cur === "today" ? "page-today" : ""}`} key={cur}>
+          {cur === "today" && (
+            <LazyToday
+              sub={sub}
+              onSub={(s) => go(s ? `today/${s}` : "today")}
+              onGo={go}
+            />
+          )}
           {cur === "board" && <Board onGo={go} />}
           {cur === "chat" && <Chat />}
           {cur === "journal" && <Journal onGo={go} />}
@@ -222,12 +235,21 @@ function SideProfile({ collapsed, onLogout }: { collapsed: boolean; onLogout: ()
   );
 }
 
-/** Lazy-loads the standalone Finance Workspace + Chart.js chunk only when visiting #life. */
+/** Lazy-loads the standalone Finance Workspace + Chart.js chunk only when visiting #life wallets/stats. */
 function LazyLife({ sub, onSub, onBack }: { sub?: string; onSub: (s: string) => void; onBack: () => void }) {
   const [Comp, setComp] = useState<any>(null);
   useEffect(() => {
     import("./life/LifeWorkspace").then((m) => setComp(() => m.default));
   }, []);
-  if (!Comp) return <div class="life-ws flex min-h-screen items-center justify-center text-sm text-slate-500">Đang mở không gian Chi tiêu…</div>;
+  if (!Comp) return <div class="life-ws flex min-h-screen items-center justify-center text-sm" style="color:var(--muted)">Đang mở không gian Chi tiêu…</div>;
   return <Comp sub={sub} onSub={onSub} onBack={onBack} />;
+}
+
+function LazyToday({ sub, onSub, onGo }: { sub?: string; onSub: (s: string) => void; onGo: (tab: string) => void }) {
+  const [Comp, setComp] = useState<any>(null);
+  useEffect(() => {
+    import("./today/TodayWorkspace").then((m) => setComp(() => m.default));
+  }, []);
+  if (!Comp) return <div class="muted" style="padding:40px;text-align:center">Đang mở Hôm nay…</div>;
+  return <Comp sub={sub} onSub={onSub} onGo={onGo} />;
 }

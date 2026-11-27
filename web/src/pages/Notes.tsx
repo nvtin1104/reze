@@ -494,7 +494,7 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
       {!list.length ? (
         <div class="keep-empty">
           <Icon name={view === "trash" ? "trash" : view === "archive" ? "archive" : "note"} size={40} />
-          <div class="font-hand" style="font-size:24px">
+          <div style="font-size:18px;font-weight:700">
             {q || colorFilter
               ? "Không tìm thấy ghi chú nào khớp bộ lọc"
               : view === "archive"

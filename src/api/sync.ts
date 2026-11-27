@@ -23,6 +23,7 @@ const todoOut = (t: Todo & { files?: number }) => ({
   due_ms: t.due_ts == null ? null : t.due_ts * 1000,
   remind_ms: t.remind_ts == null ? null : t.remind_ts * 1000,
   all_day: !!t.all_day, repeat: t.repeat, done: !!t.done, notified: !!t.notified,
+  priority: t.priority === 1 ? 1 : 0,
   created_ms: t.ts * 1000, updated_ms: t.updated_ms, deleted: t.deleted_ms != null, files: t.files ?? 0,
 });
 
@@ -67,6 +68,7 @@ async function pull(c: Ctx, since: number) {
 type PushNote = { id?: number | null; client_id?: string; title?: string; body?: string; deleted?: boolean; updated_ms?: number; created_ms?: number };
 type PushTodo = PushNote & {
   due_ms?: number | null; remind_ms?: number | null; all_day?: boolean; repeat?: string; done?: boolean; notified?: boolean;
+  priority?: number;
 };
 type PushAck = { client_id: string | null; id: number | null; applied: boolean; updated_ms: number };
 
@@ -124,21 +126,23 @@ async function pushTodo(c: Ctx, it: PushTodo): Promise<PushAck> {
   const remind = it.remind_ms == null ? due : sec(it.remind_ms);
   if (!row) {
     if (it.deleted || !(it.title ?? "").trim()) return { client_id: cid, id: null, applied: false, updated_ms: upd };
+    const priority = it.priority === 1 ? 1 : 0;
     const r = await c.env.DB.prepare(
-      "INSERT INTO todos(title,body,due_ts,remind_ts,done,notified,ts,repeat,all_day,client_id,updated_ms,mod_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO todos(title,body,due_ts,remind_ts,done,notified,ts,repeat,all_day,priority,client_id,updated_ms,mod_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
     ).bind(it.title!.trim(), it.body ?? "", due, remind, it.done ? 1 : 0, it.notified ? 1 : 0, sec(it.created_ms) ?? now(),
-      repeat, it.all_day ? 1 : 0, cid, upd, mod).run();
+      repeat, it.all_day ? 1 : 0, priority, cid, upd, mod).run();
     return { client_id: cid, id: r.meta.last_row_id as number, applied: true, updated_ms: upd };
   }
   if (upd < row.updated_ms) return { client_id: row.client_id, id: row.id, applied: false, updated_ms: row.updated_ms };
   if (it.deleted) {
     await c.env.DB.prepare("UPDATE todos SET deleted_ms=?, updated_ms=?, mod_ms=? WHERE id=?").bind(mod, upd, mod, row.id).run();
   } else {
+    const priority = it.priority !== undefined ? (it.priority === 1 ? 1 : 0) : (row.priority === 1 ? 1 : 0);
     await c.env.DB.prepare(
-      `UPDATE todos SET title=?,body=?,due_ts=?,remind_ts=?,done=?,notified=?,repeat=?,all_day=?,
+      `UPDATE todos SET title=?,body=?,due_ts=?,remind_ts=?,done=?,notified=?,repeat=?,all_day=?,priority=?,
          client_id=COALESCE(client_id,?),deleted_ms=NULL,updated_ms=?,mod_ms=? WHERE id=?`,
     ).bind((it.title ?? row.title).trim() || row.title, it.body ?? row.body, due, remind, it.done ? 1 : 0, it.notified ? 1 : 0,
-      repeat, it.all_day ? 1 : 0, cid, upd, mod, row.id).run();
+      repeat, it.all_day ? 1 : 0, priority, cid, upd, mod, row.id).run();
   }
   return { client_id: row.client_id ?? cid, id: row.id, applied: true, updated_ms: upd };
 }

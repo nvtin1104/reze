@@ -39,7 +39,7 @@ export function DonutChart({ labels, values, colors }: { labels: string[]; value
         plugins: {
           legend: {
             position: "right",
-            labels: { color: fg, boxWidth: 10, padding: 10, font: { size: 12, family: "Nunito, sans-serif" } },
+            labels: { color: fg, boxWidth: 10, padding: 10, font: { size: 12, family: "Figtree, sans-serif" } },
           },
           tooltip: {
             callbacks: { label: (ctx) => ` ${ctx.label}: ${vnd(Number(ctx.raw))}` },
@@ -61,7 +61,7 @@ export function BarChart({ labels, values, color }: { labels: string[]; values: 
     if (!el || !values.length) return;
     const muted = cssVar("--muted", "#C4B5D6");
     const line = cssVar("--line", "#432B5E");
-    const accent = color || cssVar("--accent", "#A855F7");
+    const accent = color || cssVar("--accent", "#5D3E5E");
     const chart = new Chart(el, {
       type: "bar",
       data: {
