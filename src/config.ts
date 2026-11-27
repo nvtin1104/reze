@@ -1,0 +1,128 @@
+// Config resolution: env (wrangler secrets/vars) always wins, otherwise the D1 `settings` table.
+// IT mode  -> everything lives in env. Non-IT mode -> the web setup wizard stores it in D1.
+
+export interface Env {
+  DB: D1Database;
+  FILES: R2Bucket;
+  AI: Ai;
+  ASSETS: Fetcher;
+  BOT_TOKEN?: string;
+  OWNER_CHAT_ID?: string;
+  ADMIN_TOKEN?: string;
+  WEBHOOK_SECRET?: string;
+  SETUP_MODE?: string; // "it" | "nonit"
+  LOCAL_DEMO?: string; // "1" | "true" (local localhost/127.0.0.1 only)
+  DEMO_AUTO_LOGIN?: string; // "1" | "true" (auto-enter demo on local)
+}
+
+export interface Ctx {
+  env: Env;
+  s: Record<string, string>;
+  dbOk: boolean;
+  /** Run work after the response is sent (ExecutionContext.waitUntil); absent outside a request. */
+  bg?: (p: Promise<unknown>) => void;
+}
+
+export const DEFAULT_PROMPT =
+  "Bạn là trợ lý cá nhân và cũng là người bạn thân của tôi. Trò chuyện ấm áp, gần gũi, tự nhiên như bạn bè; " +
+  "giúp ghi chú, nhắc việc, tóm tắt và trả lời câu hỏi thật đúng trọng tâm. Nếu không chắc thì nói thật, không bịa.";
+
+/** Earlier defaults: a stored copy of one of these is not a user customisation. */
+export const LEGACY_PROMPTS = [
+  "Bạn là trợ lý cá nhân của tôi. Trả lời ngắn gọn, đúng trọng tâm, bằng ngôn ngữ tôi dùng. " +
+    "Giúp ghi chú, nhắc việc, tóm tắt và trả lời câu hỏi. Nếu không chắc thì nói không biết, không bịa.",
+];
+export const isDefaultPrompt = (v: string) => !v.trim() || v === DEFAULT_PROMPT || LEGACY_PROMPTS.includes(v);
+
+/** Editable settings (web UI) with defaults. Secrets are never listed here. */
+export const DEFAULTS: Record<string, string> = {
+  ai_enabled: "1",
+  // One model per task: cheapest model that is good enough.
+  // fp8-fast costs ~4x fewer neurons than plain llama-3.1-8b-instruct.
+  // 70B stays in character far better than 8B; it costs more neurons per reply.
+  model_chat: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  model_vision: "@cf/meta/llama-3.2-11b-vision-instruct",
+  model_audio: "@cf/openai/whisper-large-v3-turbo",
+  model_parse: "@cf/meta/llama-3.2-3b-instruct",
+  model_embed: "@cf/baai/bge-m3",
+  system_prompt: DEFAULT_PROMPT,
+  bot_name: "",
+  user_name: "",
+  tone: "",
+  language: "",
+  persona: "reze", // character the AI plays ("" = plain assistant); see ai/personas
+  bot_pronoun: "", // how the AI refers to itself ("" = persona default)
+  user_pronoun: "", // how the AI addresses the user ("" = persona default)
+  user_job: "",
+  user_interests: "",
+  user_about: "",
+  memory_auto: "1", // extract lasting facts about the user from chat
+  ai_history: "20", // past messages sent with each reply
+  timezone: "7", // UTC offset in hours
+  max_tokens: "500",
+  auto_transcribe: "1", // voice messages -> text with the audio model
+  auto_vision: "0", // photos sent with /note get described by the vision model
+  ai_router: "1", // pre-analyze normal messages with the main AI model to create todos/notes
+  rag_enabled: "1",
+  rag_top_k: "3",
+  rag_chunk_size: "500",
+  rag_min_score: "0.45",
+  life_enabled: "1",
+  life_default_wallet: "Tiền mặt",
+  life_low_balance_warning: "50000",
+  life_monthly_budget: "0",
+};
+
+export const SETTING_KEYS = Object.keys(DEFAULTS);
+
+export async function loadCtx(env: Env): Promise<Ctx> {
+  const s: Record<string, string> = {};
+  try {
+    const { results } = await env.DB.prepare("SELECT key,value FROM settings").all<{ key: string; value: string }>();
+    for (const r of results) s[r.key] = r.value;
+    // Legacy single-model key
+    if (!s.model_chat && s.model) s.model_chat = s.model;
+    return { env, s, dbOk: true };
+  } catch {
+    return { env, s, dbOk: false };
+  }
+}
+
+export const botToken = (c: Ctx) => (c.env.BOT_TOKEN ?? "").trim() || c.s.bot_token || "";
+export const ownerId = (c: Ctx) => (c.env.OWNER_CHAT_ID ?? "").trim() || c.s.owner_chat_id || "";
+export const webhookSecret = (c: Ctx) => (c.env.WEBHOOK_SECRET ?? "").trim() || c.s.webhook_secret || "";
+export const hasAdmin = (c: Ctx) => Boolean((c.env.ADMIN_TOKEN ?? "").trim() || c.s.admin_hash);
+export const setupDone = (c: Ctx) => c.s.setup_done === "1";
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+export function isLocalHost(req: Request): boolean {
+  try {
+    if (LOCAL_HOSTS.has(new URL(req.url).hostname.toLowerCase())) return true;
+  } catch {}
+  const host = (req.headers.get("host") ?? "").split(":")[0].toLowerCase();
+  return LOCAL_HOSTS.has(host);
+}
+const isTruthy = (v?: string) => v === "1" || v?.toLowerCase() === "true";
+export const isLocalDemo = (req: Request, c: Ctx) => isLocalHost(req) && isTruthy((c.env.LOCAL_DEMO ?? "").trim());
+export const isDemoAutoLogin = (req: Request, c: Ctx) => isLocalDemo(req, c) && isTruthy((c.env.DEMO_AUTO_LOGIN ?? "").trim());
+export const setupMode = (c: Ctx): "it" | "nonit" | "" => {
+  const m = (c.env.SETUP_MODE ?? "").trim() || c.s.setup_mode || (c.env.ADMIN_TOKEN ? "it" : "");
+  return m === "it" || m === "nonit" ? m : "";
+};
+
+export const getS = (c: Ctx, key: string): string => c.s[key] ?? DEFAULTS[key] ?? "";
+export const tzOffset = (c: Ctx): number => {
+  const n = Number(getS(c, "timezone"));
+  return Number.isFinite(n) && n >= -12 && n <= 14 ? n : 7;
+};
+
+export async function setS(c: Ctx, key: string, value: string) {
+  await c.env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(key, value).run();
+  c.s[key] = value;
+}
+
+export async function delS(c: Ctx, key: string) {
+  await c.env.DB.prepare("DELETE FROM settings WHERE key=?").bind(key).run();
+  delete c.s[key];
+}

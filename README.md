@@ -1,1 +1,71 @@
-# reze
+# Ailan personal bot (Cloudflare Worker)
+
+Private Telegram bot + Workers AI + D1 + R2. The web UI (Vite + Preact, `web/`) is built to `dist/` and served by the
+same Worker as static assets; the Worker also serves the JSON API, the Telegram webhook and a per-minute cron
+(todo reminders).
+
+## Layout
+`web/` Vite+Preact UI · `src/` Worker (`index.ts` routing, `bot.ts` updates, `commands.ts` /note /todo /checknote /checktodo,
+`reminders.ts` cron, `ai/` per-task models, `api/` HTTP API) · `schema.sql` idempotent D1 schema.
+
+## Setup modes
+Config is read from env first, then the D1 `settings` table. On first visit the web page asks for a mode:
+**IT** (secrets via wrangler, page only verifies) or **non-IT** (5-step wizard stores token/webhook/owner in D1).
+Build and deploy with `pnpm run deploy` (= `pnpm build:web && wrangler deploy`). Dev: `pnpm build:web && pnpm dev`, or `pnpm dev:web` (Vite, proxies `/api` to wrangler).
+
+Step-by-step setup guide (Vietnamese): **[GUIDE.md](GUIDE.md)**. Live status (bot, owner id,
+webhook, last error) is on the admin page under **Cài đặt → Kết nối Telegram**.
+
+## Access (Owner-only)
+- Strictly a single-user personal assistant bot: only the owner (`OWNER_CHAT_ID`) in a private chat is processed.
+- Anyone else (stranger IDs, `/start`, `/connect`, groups, channels) is silently ignored without storing messages, downloading files, or calling Workers AI.
+- If `OWNER_CHAT_ID` is unset, every message is ignored.
+
+## Setup
+```
+cd worker
+pnpm install
+pnpm wrangler d1 create ailan-bot            # paste database_id into wrangler.toml
+pnpm wrangler r2 bucket create ailan-bot-files
+pnpm db:remote
+pnpm wrangler secret put BOT_TOKEN           # from @BotFather
+pnpm wrangler secret put OWNER_CHAT_ID       # your personal chat id (message @userinfobot)
+pnpm wrangler secret put ADMIN_TOKEN         # any long random string; also used in the app + web page
+pnpm wrangler secret put WEBHOOK_SECRET      # random [A-Za-z0-9_-] string
+pnpm run deploy
+```
+Register the webhook (replace values):
+```
+curl "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=https://ailanbot.likecactus.com/tg/<WEBHOOK_SECRET>" -d "secret_token=<WEBHOOK_SECRET>"
+```
+Open `https://ailanbot.likecactus.com/` and enter `ADMIN_TOKEN`.
+
+### Switch to another bot
+`pnpm bot:connect` (Windows PowerShell) asks for the new BotFather token (hidden input), checks it,
+uploads `BOT_TOKEN` + a fresh `WEBHOOK_SECRET` and registers the webhook on the main domain.
+No redeploy needed. Delete the old bot afterwards with `/deletebot` in @BotFather.
+
+Main domain: **ailanbot.likecactus.com**, attached as a Worker custom domain by the `routes` entry in
+`wrangler.toml` (the `likecactus.com` zone must be in the same Cloudflare account). The
+`ailan-bot.<account>.workers.dev` address is disabled while a route is set; add `workers_dev = true`
+to `wrangler.toml` to keep it.
+
+## Local dev
+Create `.dev.vars` with the four secrets, then `pnpm db:local && pnpm dev`.
+
+## Upgrading
+The D1 schema lives in `migrations/` (`0001_init.sql` is the full schema; `schema.sql` is a readable copy of it).
+After pulling, run `pnpm db:remote` (`wrangler d1 migrations apply --remote`), then `pnpm run deploy`. Schema changes go in a
+new `migrations/000N_*.sql` file (e.g. `ALTER TABLE ... ADD COLUMN`); never edit a migration that was already applied.
+
+## API (`Authorization: Bearer ADMIN_TOKEN` header only — no `?token=`)
+All endpoints are strictly scoped to `OWNER_CHAT_ID`:
+- `GET /api/messages?after=` (`after=latest` returns just `last_id`), `POST /api/messages {text,file_id?}` (direct chat with AI), `DELETE /api/messages`
+- `POST /api/files` (raw body, `X-Filename` URL-encoded), `GET /api/files`, `GET /api/files/:id?inline=1`, `DELETE /api/files/:id`
+- `GET|PUT /api/settings` (per-task models, personalization, RAG), `GET /api/status`
+- `GET|POST /api/notes`, `GET|PUT|DELETE /api/notes/:id`; `GET|POST /api/todos`, `GET|PUT|DELETE /api/todos/:id`; `POST|DELETE /api/{notes|todos}/:id/files`
+- `GET /api/sync?since=<ms>` and `POST /api/sync {notes:[…], todos:[…]}` — desktop-app sync. All timestamps are epoch **ms**.
+  Pull returns every row with `mod_ms > since` (tombstones included, `deleted:true`) plus `next_since`/`more`; push upserts by
+  `id` or `client_id` (idempotent), applies an item only if its `updated_ms` is not older than the row's (newest edit wins) and
+  answers one `{client_id, id, applied}` per item. Deletes are soft (tombstones purged after 30 days).
+- `GET /api/setup/state` (public), `POST /api/setup/{admin,token,webhook,finish}`, `GET /api/setup/check`

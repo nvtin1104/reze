@@ -1,0 +1,234 @@
+-- Single source of truth for the D1 schema. Idempotent: safe to re-run (pnpm db:remote), CREATE ... IF NOT EXISTS only.
+-- Sync columns: updated_ms = logical edit time (newest edit wins), mod_ms = server write time (the /api/sync cursor),
+-- client_id = id minted by the desktop app (idempotent push), deleted_ms = soft delete (tombstone).
+
+CREATE TABLE IF NOT EXISTS messages (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id TEXT NOT NULL,
+  dir     TEXT NOT NULL CHECK (dir IN ('in','out')),
+  src     TEXT NOT NULL DEFAULT 'telegram', -- telegram | web | app | ai | system
+  text    TEXT NOT NULL DEFAULT '',
+  ts      INTEGER NOT NULL,
+  file_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
+
+CREATE TABLE IF NOT EXISTS files (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  r2_key  TEXT NOT NULL,
+  name    TEXT NOT NULL,
+  mime    TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size    INTEGER NOT NULL DEFAULT 0,
+  dir     TEXT NOT NULL CHECK (dir IN ('in','out')),
+  chat_id TEXT,
+  ts      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Telegram update ids already handled (webhook dedupe; old rows pruned by the Worker).
+CREATE TABLE IF NOT EXISTS processed_updates (
+  update_id INTEGER PRIMARY KEY,
+  ts        INTEGER NOT NULL
+);
+
+-- Notes: title + body, optional attachments (images/files)
+CREATE TABLE IF NOT EXISTS notes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  title      TEXT NOT NULL DEFAULT '',
+  body       TEXT NOT NULL DEFAULT '',
+  kind       TEXT NOT NULL DEFAULT 'text', -- text | checklist
+  color      TEXT NOT NULL DEFAULT '',     -- '' | ivory | mint | yellow | sage | peach
+  pinned     INTEGER NOT NULL DEFAULT 0,
+  archived   INTEGER NOT NULL DEFAULT 0,
+  ts         INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL,
+  client_id  TEXT,
+  deleted_ms INTEGER,
+  updated_ms INTEGER NOT NULL DEFAULT 0,
+  mod_ms     INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_client ON notes(client_id) WHERE client_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_notes_mod ON notes(mod_ms);
+CREATE INDEX IF NOT EXISTS idx_notes_keep ON notes(deleted_ms, archived, pinned, updated_ms);
+
+-- Todos: optional due time; remind_ts is when the cron sends the Telegram reminder
+CREATE TABLE IF NOT EXISTS todos (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  title     TEXT NOT NULL,
+  body      TEXT NOT NULL DEFAULT '',
+  color     TEXT NOT NULL DEFAULT '',
+  pinned    INTEGER NOT NULL DEFAULT 0,
+  archived  INTEGER NOT NULL DEFAULT 0,
+  due_ts    INTEGER,
+  remind_ts INTEGER,
+  done      INTEGER NOT NULL DEFAULT 0,
+  notified  INTEGER NOT NULL DEFAULT 0,
+  ts        INTEGER NOT NULL,
+  repeat     TEXT NOT NULL DEFAULT 'none', -- none | daily | weekdays | weekly:<mask>
+  all_day    INTEGER NOT NULL DEFAULT 0,
+  client_id  TEXT,
+  deleted_ms INTEGER,
+  updated_ms INTEGER NOT NULL DEFAULT 0,
+  mod_ms     INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_todos_client ON todos(client_id) WHERE client_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_todos_mod ON todos(mod_ms);
+CREATE INDEX IF NOT EXISTS idx_todos_remind ON todos(done, notified, remind_ts);
+CREATE INDEX IF NOT EXISTS idx_todos_keep ON todos(deleted_ms, archived, pinned, done, due_ts);
+
+-- Attachments of notes/todos reference rows in `files` (stored in R2)
+CREATE TABLE IF NOT EXISTS attachments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('note','todo')),
+  owner_id   INTEGER NOT NULL,
+  file_id    INTEGER NOT NULL,
+  UNIQUE (owner_type, owner_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_attach_owner ON attachments(owner_type, owner_id);
+
+-- Embeddings of note chunks for RAG (vec = JSON array)
+CREATE TABLE IF NOT EXISTS rag_chunks (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_id INTEGER NOT NULL,
+  text    TEXT NOT NULL,
+  vec     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rag_note ON rag_chunks(note_id);
+
+-- Clipboard history shared by the PC app (Ctrl+C), the bot (/copy) and the web
+CREATE TABLE IF NOT EXISTS clips (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  src  TEXT NOT NULL,        -- 'pc' | 'telegram' | 'web'
+  ts   INTEGER NOT NULL      -- unix seconds
+);
+
+-- Character lore for persona role-play, embedded for RAG (seeded from code: src/ai/personas)
+CREATE TABLE IF NOT EXISTS lore_chunks (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona TEXT NOT NULL,
+  kind    TEXT NOT NULL,     -- 'trait' | 'speech' | 'example' | 'backstory' | 'boundary'
+  text    TEXT NOT NULL,
+  vec     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lore_persona ON lore_chunks(persona);
+
+-- Long-term facts the AI remembers about the user
+CREATE TABLE IF NOT EXISTS memories (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  vec  TEXT NOT NULL,
+  src  TEXT NOT NULL DEFAULT 'auto',  -- 'auto' | 'manual'
+  ts   INTEGER NOT NULL
+);
+
+-- Telegram login: a browser asks, the owner confirms in the bot, the browser gets a session
+CREATE TABLE IF NOT EXISTS login_requests (
+  id        TEXT PRIMARY KEY,          -- appears in the t.me link / QR
+  poll_hash TEXT NOT NULL,             -- sha256 of the secret only the requesting browser holds
+  code      TEXT NOT NULL,             -- 4 digits shown on screen and in Telegram
+  ua        TEXT NOT NULL DEFAULT '',
+  ip        TEXT NOT NULL DEFAULT '',
+  place     TEXT NOT NULL DEFAULT '',
+  status    TEXT NOT NULL DEFAULT 'pending', -- pending | approved | denied | done
+  pushed    INTEGER NOT NULL DEFAULT 0,      -- confirmation sent to Telegram
+  created   INTEGER NOT NULL
+);
+
+-- Web sessions created by a confirmed Telegram login (token stored hashed)
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  label      TEXT NOT NULL DEFAULT '',
+  created    INTEGER NOT NULL,
+  last_used  INTEGER NOT NULL,
+  expires    INTEGER NOT NULL
+);
+
+-- ---------- life: personal finance (0002_life) ----------
+
+CREATE TABLE IF NOT EXISTS wallets (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  name            TEXT NOT NULL UNIQUE,
+  is_debt         INTEGER NOT NULL DEFAULT 0,
+  initial_balance INTEGER NOT NULL DEFAULT 0,
+  aliases         TEXT NOT NULL DEFAULT '[]',
+  sort_order      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS wallet_transfers (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  date           TEXT NOT NULL,
+  wallet_id      INTEGER NOT NULL REFERENCES wallets(id),
+  amount         INTEGER NOT NULL,
+  transfer_group TEXT NOT NULL DEFAULT '',
+  note           TEXT NOT NULL DEFAULT '',
+  ts             INTEGER NOT NULL,
+  deleted_ms     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_wt_wallet ON wallet_transfers(wallet_id, deleted_ms);
+CREATE INDEX IF NOT EXISTS idx_wt_date ON wallet_transfers(date);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  code         TEXT NOT NULL UNIQUE,
+  date         TEXT NOT NULL,
+  time         TEXT NOT NULL DEFAULT '',
+  category     TEXT NOT NULL,
+  description  TEXT NOT NULL,
+  qty          REAL NOT NULL DEFAULT 1,
+  unit         TEXT NOT NULL DEFAULT 'lần',
+  unit_price   INTEGER NOT NULL DEFAULT 0,
+  amount       INTEGER NOT NULL,
+  wallet_id    INTEGER NOT NULL REFERENCES wallets(id),
+  merchant     TEXT NOT NULL DEFAULT '',
+  receipt_code TEXT NOT NULL DEFAULT '',
+  source       TEXT NOT NULL DEFAULT 'text',
+  file_id      INTEGER,
+  note         TEXT NOT NULL DEFAULT '',
+  ts           INTEGER NOT NULL,
+  deleted_ms   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date, deleted_ms);
+CREATE INDEX IF NOT EXISTS idx_exp_wallet ON expenses(wallet_id, deleted_ms);
+CREATE INDEX IF NOT EXISTS idx_exp_active_date_cat ON expenses(deleted_ms, date, category, amount);
+
+CREATE TABLE IF NOT EXISTS pending_life_actions (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  payload    TEXT NOT NULL,
+  reason     TEXT NOT NULL DEFAULT '',
+  created_ts INTEGER NOT NULL,
+  expires_ts INTEGER NOT NULL
+);
+
+CREATE VIEW IF NOT EXISTS v_wallet_balances AS
+SELECT
+  w.id, w.name, w.is_debt, w.initial_balance, w.aliases, w.sort_order,
+  COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.wallet_id = w.id AND e.deleted_ms IS NULL), 0) AS total_spent,
+  COALESCE((SELECT SUM(t.amount) FROM wallet_transfers t WHERE t.wallet_id = w.id AND t.deleted_ms IS NULL AND t.amount > 0), 0) AS total_in,
+  COALESCE((SELECT SUM(-t.amount) FROM wallet_transfers t WHERE t.wallet_id = w.id AND t.deleted_ms IS NULL AND t.amount < 0), 0) AS total_out,
+  w.initial_balance
+    - COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.wallet_id = w.id AND e.deleted_ms IS NULL), 0)
+    + COALESCE((SELECT SUM(t.amount) FROM wallet_transfers t WHERE t.wallet_id = w.id AND t.deleted_ms IS NULL), 0) AS current_balance
+FROM wallets w
+ORDER BY w.sort_order, w.id;
+
+INSERT OR IGNORE INTO wallets(name, is_debt, initial_balance, aliases, sort_order) VALUES
+  ('Tiền mặt',          0, 0, '["tiền mặt","cash","tm"]', 1),
+  ('Chuyển khoản',      0, 0, '["chuyển khoản","ck","bank","vcb","ngân hàng"]', 2),
+  ('Thẻ',               0, 0, '["thẻ","card"]', 3),
+  ('Ví điện tử',        0, 0, '["ví điện tử","momo","zalopay","ví"]', 4),
+  ('VTS MoMo (ghi nợ)', 1, 0, '["vts momo","ví trả sau","vts","trả sau"]', 5);
+
+-- Embeddings of expenses for RAG (0003_expense_rag)
+CREATE TABLE IF NOT EXISTS expense_chunks (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id INTEGER NOT NULL UNIQUE REFERENCES expenses(id) ON DELETE CASCADE,
+  text       TEXT NOT NULL,
+  vec        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exp_chunk_eid ON expense_chunks(expense_id);

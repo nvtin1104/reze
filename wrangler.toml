@@ -1,0 +1,40 @@
+name = "reze-bot"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Main domain. Cloudflare creates the DNS record and certificate on deploy (likecactus.com zone,
+# same account). With a route set, the *.workers.dev address is disabled (add workers_dev = true to keep it).
+# routes = [{ pattern = "rezebot.likecactus.com", custom_domain = true }]
+workers_dev = true
+
+# Create once: pnpm wrangler d1 create reze-bot  -> paste database_id below
+[[d1_databases]]
+binding = "DB"
+database_name = "reze-bot"
+database_id = "TODO_PASTE_D1_DATABASE_ID"
+
+# Create once: pnpm wrangler r2 bucket create reze-bot-files
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "reze-bot-files"
+
+# Workers AI has no local emulator: even `wrangler dev` calls Cloudflare (billed usage).
+[ai]
+binding = "AI"
+remote = true
+
+# Web UI: Vite + Preact in web/ builds to ./dist (pnpm build:web), served by the Worker as static assets.
+# API and webhook always hit the Worker first; every other path is a static file / SPA fallback.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/tg/*"]
+
+# Reminders for todos: the Worker's scheduled() handler runs every minute.
+[triggers]
+crons = ["* * * * *"]
+
+# Config comes from env OR the D1 settings table (env wins). IT mode: set these as secrets/vars
+# (pnpm wrangler secret put NAME): BOT_TOKEN, OWNER_CHAT_ID, ADMIN_TOKEN, WEBHOOK_SECRET [, SETUP_MODE=it]
+# Non-IT mode: leave them unset and use the setup wizard on the web page.

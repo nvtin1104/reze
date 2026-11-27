@@ -1,0 +1,4 @@
+# esbuild and workerd download their platform binaries in a postinstall script; wrangler needs both.
+allowBuilds:
+  esbuild: true
+  workerd: true
