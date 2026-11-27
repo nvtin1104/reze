@@ -53,8 +53,8 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
     <div class={`auth-screen ${tgOk && !usePw ? "auth-wide" : ""}`}>
       <div class="hero">
         <Logo size={48} />
-        <h1>Bảng Ghi Chú Cá Nhân</h1>
-        <p>Đăng nhập để mở không gian làm việc của bạn</p>
+        <h1>Không Gian Cá Nhân Reze</h1>
+        <p>Đăng nhập để mở không gian làm việc cùng Reze</p>
       </div>
       {tgOk && !usePw && (
         <div class="sticky-note note-ivory auth-card">
@@ -111,7 +111,7 @@ const TABS: [string, string, IconName][] = [
   ["settings", "Cài đặt", "settings"],
 ];
 
-const NAV_KEY = "ailan_nav_collapsed";
+const NAV_KEY = "reze_nav_collapsed";
 const readCollapsed = () => { try { return localStorage.getItem(NAV_KEY) === "1"; } catch { return false; } };
 
 export function App() {
@@ -131,8 +131,8 @@ export function App() {
   useEffect(() => { refresh().catch(() => setSt({ error: true } as any)); }, []);
   useEffect(() => {
     const f = () => { token.clear(); setAuthed(false); };
-    window.addEventListener("ailan-unauth", f);
-    return () => window.removeEventListener("ailan-unauth", f);
+    window.addEventListener("reze-unauth", f);
+    return () => window.removeEventListener("reze-unauth", f);
   }, []);
   useEffect(() => { setDrawer(false); }, [hash]);
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(NAV_KEY, c ? "0" : "1"); } catch {} return !c; });
@@ -160,9 +160,9 @@ export function App() {
       <div class="scrim" onClick={() => setDrawer(false)} />
       <aside class="sidenav" aria-label="Điều hướng">
         <div class="sidenav-head">
-          <div class="brand" onClick={() => go("board")} title="Ailan">
+          <div class="brand" onClick={() => go("board")} title="Reze">
             <Logo size={34} />
-            <span class="name">Ailan</span>
+            <span class="name">Reze</span>
           </div>
           <button class="icon ghost collapse-btn" onClick={toggle} aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"} title={collapsed ? "Mở rộng" : "Thu gọn"}>
             <Icon name="panel" size={18} />
@@ -181,7 +181,7 @@ export function App() {
       </aside>
       <header class="mobilebar">
         <button class="icon ghost" aria-label="Mở menu" onClick={() => setDrawer(true)}><Icon name="menu" size={22} /></button>
-        <div class="brand" onClick={() => go("board")}><Logo size={30} /><span class="name">Ailan</span></div>
+        <div class="brand" onClick={() => go("board")}><Logo size={30} /><span class="name">Reze</span></div>
         <span class="mobile-title">{title}</span>
       </header>
       <div class="main-col">

@@ -137,5 +137,5 @@ export async function exportLifeCsv(c: Ctx, table: "expenses" | "transfers", mon
   }
 
   const csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
-  return { filename: `ailan-${table}-${suffix}.csv`, csv };
+  return { filename: `reze-${table}-${suffix}.csv`, csv };
 }

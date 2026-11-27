@@ -4,14 +4,14 @@ compatibility_date = "2025-01-01"
 
 # Main domain. Cloudflare creates the DNS record and certificate on deploy (likecactus.com zone,
 # same account). With a route set, the *.workers.dev address is disabled (add workers_dev = true to keep it).
-# routes = [{ pattern = "rezebot.likecactus.com", custom_domain = true }]
+routes = [{ pattern = "reze.likecactus.com", custom_domain = true }]
 workers_dev = true
 
 # Create once: pnpm wrangler d1 create reze-bot  -> paste database_id below
 [[d1_databases]]
 binding = "DB"
 database_name = "reze-bot"
-database_id = "TODO_PASTE_D1_DATABASE_ID"
+database_id = "b4ea584d-870a-48f6-88d8-5ad70f9926ba"
 
 # Create once: pnpm wrangler r2 bucket create reze-bot-files
 [[r2_buckets]]

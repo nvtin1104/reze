@@ -61,7 +61,7 @@ export function BarChart({ labels, values, color }: { labels: string[]; values: 
     if (!el || !values.length) return;
     const muted = cssVar("--muted", "#C4B5D6");
     const line = cssVar("--line", "#432B5E");
-    const accent = color || cssVar("--accent", "#10B981");
+    const accent = color || cssVar("--accent", "#A855F7");
     const chart = new Chart(el, {
       type: "bar",
       data: {
@@ -111,7 +111,7 @@ export function CompareBarChart({
     const fg = cssVar("--fg", "#F8F9FA");
     const muted = cssVar("--muted", "#C4B5D6");
     const line = cssVar("--line", "#432B5E");
-    const accent = cssVar("--accent", "#10B981");
+    const accent = cssVar("--accent", "#A855F7");
     const chart = new Chart(el, {
       type: "bar",
       data: {

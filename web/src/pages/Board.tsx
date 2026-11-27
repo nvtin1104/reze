@@ -50,8 +50,8 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
   }
 
   const aiEnabled = !!settings.ai_enabled;
-  const botName = settings.bot_name || "Ailan";
-  const userName = settings.user_name || "Bạn";
+  const botName = settings.bot_name || "Reze";
+  const userName = settings.user_name || "cậu";
   const tz = Number(settings.timezone ?? 7);
 
   return (
@@ -59,9 +59,9 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
       <div class="page-head" style="margin-bottom:22px">
         <div>
           <span class="tag" style="margin-bottom:4px">
-            Không gian AI cá nhân
+            Không gian cá nhân · Reze
           </span>
-          <h2 style="font-size:34px;margin-top:4px">Bảng Điều Khiển Trợ Lý {botName}</h2>
+          <h2 style="font-size:34px;margin-top:4px">Bảng Điều Khiển {botName}</h2>
         </div>
         {toast && (
           <span class="tag ok" style="font-size:13.5px;padding:6px 12px">
@@ -87,7 +87,7 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
           <div style="flex:1;min-width:240px">
             <div class="row" style="gap:8px;margin-bottom:8px">
               <span class={`tag ${aiEnabled ? "ok" : "bad"}`}>
-                ● {aiEnabled ? "AI Đang Hoạt Động" : "AI Đang Tạm Dừng"}
+                ● {aiEnabled ? "Reze Đang Sẵn Sàng" : "Reze Đang Nghỉ Ngơi"}
               </span>
               {status?.bot?.username && (
                 <span class="tag">Telegram: @{status.bot.username}</span>
@@ -95,10 +95,10 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
               <span class="tag">UTC+{tz}</span>
             </div>
             <h2 style="font-size:32px;margin:4px 0">
-              “Xin chào {userName}, mình là {botName}!”
+              “Chào {userName}, {botName} đây~”
             </h2>
             <p class="muted" style="margin:4px 0 0">
-              Giọng điệu: <b>{settings.tone || "Thân thiện, ngắn gọn"}</b> · Ngôn ngữ: <b>{settings.language || "Tiếng Việt"}</b>
+              Giọng điệu: <b>{settings.tone || "Tươi tắn, tinh nghịch, gần gũi"}</b> · Ngôn ngữ: <b>{settings.language || "Tiếng Việt"}</b>
             </p>
           </div>
 

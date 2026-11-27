@@ -1,4 +1,4 @@
-# Ailan personal bot (Cloudflare Worker)
+# Reze personal bot (Cloudflare Worker)
 
 Private Telegram bot + Workers AI + D1 + R2. The web UI (Vite + Preact, `web/`) is built to `dist/` and served by the
 same Worker as static assets; the Worker also serves the JSON API, the Telegram webhook and a per-minute cron
@@ -23,10 +23,9 @@ webhook, last error) is on the admin page under **Cài đặt → Kết nối Te
 
 ## Setup
 ```
-cd worker
 pnpm install
-pnpm wrangler d1 create ailan-bot            # paste database_id into wrangler.toml
-pnpm wrangler r2 bucket create ailan-bot-files
+pnpm wrangler d1 create reze-bot            # paste database_id into wrangler.toml
+pnpm wrangler r2 bucket create reze-bot-files
 pnpm db:remote
 pnpm wrangler secret put BOT_TOKEN           # from @BotFather
 pnpm wrangler secret put OWNER_CHAT_ID       # your personal chat id (message @userinfobot)
@@ -36,18 +35,18 @@ pnpm run deploy
 ```
 Register the webhook (replace values):
 ```
-curl "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=https://ailanbot.likecactus.com/tg/<WEBHOOK_SECRET>" -d "secret_token=<WEBHOOK_SECRET>"
+curl "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=https://reze.likecactus.com/tg/<WEBHOOK_SECRET>" -d "secret_token=<WEBHOOK_SECRET>"
 ```
-Open `https://ailanbot.likecactus.com/` and enter `ADMIN_TOKEN`.
+Open `https://reze.likecactus.com/` and enter `ADMIN_TOKEN`.
 
 ### Switch to another bot
 `pnpm bot:connect` (Windows PowerShell) asks for the new BotFather token (hidden input), checks it,
 uploads `BOT_TOKEN` + a fresh `WEBHOOK_SECRET` and registers the webhook on the main domain.
 No redeploy needed. Delete the old bot afterwards with `/deletebot` in @BotFather.
 
-Main domain: **ailanbot.likecactus.com**, attached as a Worker custom domain by the `routes` entry in
+Main domain: **reze.likecactus.com**, attached as a Worker custom domain by the `routes` entry in
 `wrangler.toml` (the `likecactus.com` zone must be in the same Cloudflare account). The
-`ailan-bot.<account>.workers.dev` address is disabled while a route is set; add `workers_dev = true`
+`reze-bot.<account>.workers.dev` address is disabled while a route is set; add `workers_dev = true`
 to `wrangler.toml` to keep it.
 
 ## Local dev

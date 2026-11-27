@@ -6,7 +6,7 @@
 #
 # Usage (from worker/):  pnpm bot:connect
 #                        pnpm bot:connect -- -Domain other.example.com
-param([string]$Domain = 'ailanbot.likecactus.com')
+param([string]$Domain = 'reze.likecactus.com')
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -29,7 +29,7 @@ $bytes = New-Object byte[] 30
 $secret = [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_')
 
 # `secret bulk` from a temp JSON file avoids stdin newline issues; the file is deleted right after.
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("ailan-secrets-" + [Guid]::NewGuid() + '.json')
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("reze-secrets-" + [Guid]::NewGuid() + '.json')
 try {
     [IO.File]::WriteAllText($tmp, (@{ BOT_TOKEN = $token; WEBHOOK_SECRET = $secret } | ConvertTo-Json -Compress))
     pnpm wrangler secret bulk $tmp

@@ -58,7 +58,7 @@ export async function aiRouteIntent(c: Ctx, text: string): Promise<RouteDecision
 
   const sys = [
     `Bây giờ là ${nowStr} (giờ địa phương UTC${off >= 0 ? "+" : ""}${off}).`,
-    "Bạn là bộ phân tích ý định (Intent Router) cho trợ lý cá nhân Ailan. Đọc tin nhắn mới nhất của người dùng (kèm ngữ cảnh gần đây nếu cần) và quyết định 1 trong 3 intent:",
+    "Bạn là bộ phân tích ý định (Intent Router) cho trợ lý cá nhân Reze. Đọc tin nhắn mới nhất của người dùng (kèm ngữ cảnh gần đây nếu cần) và quyết định 1 trong 3 intent:",
     '1. "create_todo": Người dùng muốn tạo lời nhắc, hẹn giờ, đếm ngược, hoặc nhờ bot gọi/nhắn/báo lại sau một khoảng thời gian (vd: "10s nữa gọi tôi", "5p nữa nhắn mình", "tí 5h chiều nhớ gọi anh Nam kẻo quên", "mai sáng mình phải nộp báo cáo nhắc nhé", "tạo nhắc việc uống thuốc 30p nữa", "đừng để quên họp thứ 2 9h").',
     '2. "create_note": Người dùng muốn lưu ghi chú, lưu thông tin, hoặc tạo danh sách kiểm/checklist (vd: "ghi lại giúp mấy món cần mua: trứng, sữa, bánh mì", "lưu ý tưởng này lại...", "note lại mật khẩu wifi là...", "tạo danh sách phim cần xem...").',
     '3. "chat": Mọi cuộc trò chuyện bình thường, hỏi đáp, tâm sự, than thở (vd: "hôm nay nhiều việc quá", "mình mệt ghê"), hoặc hỏi xem lại việc/ghi chú cũ ("hôm nay có việc gì không?").',

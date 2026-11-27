@@ -106,7 +106,7 @@ export function parseWhen(input: string, nowTs: number, offH: number): { title: 
 export const looksTimey = (s: string) =>
   /(mai|nay|chiều|sáng|tối|tuần|thứ|giờ|phút|giây|tháng|\d+\s?(?:s|p|h)\b|\d{1,2}[h:])/i.test(s);
 
-// ---------- repeat schedules (mirror of ailan-core reminder.rs::next_occurrence; all in unix seconds) ----------
+// ---------- repeat schedules (all in unix seconds) ----------
 const DAY = 86400;
 /** 0 = Monday … 6 = Sunday, in the owner's local time. */
 const weekday = (ts: number, offH: number) => (new Date((ts + offH * 3600) * 1000).getUTCDay() + 6) % 7;

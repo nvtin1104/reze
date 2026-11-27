@@ -60,7 +60,7 @@ export default function LifeWorkspace({
     const blob = await res.blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `ailan-${table}-${month}.csv`;
+    a.download = `reze-${table}-${month}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -69,14 +69,14 @@ export default function LifeWorkspace({
 
   return (
     <div class="life-ws shell">
-      {/* Dedicated Finance Sidebar using Ailan's exact .sidenav style */}
+      {/* Dedicated Finance Sidebar using Reze's exact .sidenav style */}
       <aside class="sidenav hidden md:flex" aria-label="Điều hướng chi tiêu">
         <div class="sidenav-head">
-          <div class="brand" onClick={() => onSub("overview")} title="Ailan Chi Tiêu">
+          <div class="brand" onClick={() => onSub("overview")} title="Reze Chi Tiêu">
             <Logo size={34} />
             <span class="name">Chi Tiêu</span>
           </div>
-          <button type="button" class="icon ghost collapse-btn" onClick={onBack} title="Quay lại Ailan" aria-label="Quay lại Ailan">
+          <button type="button" class="icon ghost collapse-btn" onClick={onBack} title="Quay lại Reze" aria-label="Quay lại Reze">
             <Icon name="back" size={18} />
           </button>
         </div>
@@ -118,7 +118,7 @@ export default function LifeWorkspace({
       <div class="flex min-w-0 flex-1 flex-col md:ml-[var(--nav-w)]">
         {/* Mobile Topbar */}
         <header class="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--card)] px-3 py-2 md:hidden">
-          <button type="button" class="icon ghost" onClick={onBack} aria-label="Quay lại Ailan">
+          <button type="button" class="icon ghost" onClick={onBack} aria-label="Quay lại Reze">
             <Icon name="back" size={20} />
           </button>
           <input type="month" value={month} style="width:140px;padding:5px 8px" onInput={(e) => setMonth((e.target as HTMLInputElement).value)} />

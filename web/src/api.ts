@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 
-const KEY = "ailan_tok";
+const KEY = "reze_tok";
 export const token = {
   get: () => { try { return localStorage.getItem(KEY) ?? ""; } catch { return ""; } },
   set: (v: string) => { try { localStorage.setItem(KEY, v); } catch {} },
@@ -22,7 +22,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const res = await fetch(path, { ...init, headers });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
-    if (res.status === 401 && token.get()) window.dispatchEvent(new Event("ailan-unauth"));
+    if (res.status === 401 && token.get()) window.dispatchEvent(new Event("reze-unauth"));
     throw new ApiError(data?.error ?? `Lỗi ${res.status}`, res.status);
   }
   return data as T;

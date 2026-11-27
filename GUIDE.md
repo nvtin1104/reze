@@ -1,7 +1,7 @@
 # Hướng dẫn cấu hình bot cá nhân
 
 Bot Telegram riêng chạy trên Cloudflare Worker, có trang quản trị tại
-**https://ailanbot.likecactus.com** và nối với app ailan trên máy.
+**https://reze.likecactus.com** và nối với app trên máy.
 
 - Chỉ duy nhất tài khoản của bạn (`OWNER_CHAT_ID`) dùng được bot (chế độ trợ lý cá nhân độc quyền).
 - Mọi người lạ hoặc nhóm đều bị bỏ qua hoàn toàn (không lưu tin, không tải tệp, không gọi AI).
@@ -47,7 +47,7 @@ Cloudflare không cho xem lại secret sau khi đặt, nên hãy lưu `ADMIN_TOK
 ## 1. Tạo bot Telegram
 
 1. Mở @BotFather, gửi `/newbot`.
-2. Đặt tên hiển thị, rồi đặt username (phải kết thúc bằng `bot`, ví dụ `ailan_personal_bot`).
+2. Đặt tên hiển thị, rồi đặt username (phải kết thúc bằng `bot`, ví dụ `reze_personal_bot`).
 3. BotFather trả về token dạng `123456789:AA…`. Đó là `BOT_TOKEN`. Không gửi token cho ai.
 
 ## 2. Chạy trên máy (tuỳ chọn)
@@ -80,8 +80,8 @@ Lần đầu:
 
 ```powershell
 pnpm wrangler login
-pnpm wrangler d1 create ailan-bot            # dán database_id in ra vào wrangler.toml
-pnpm wrangler r2 bucket create ailan-bot-files
+pnpm wrangler d1 create reze-bot            # dán database_id in ra vào wrangler.toml
+pnpm wrangler r2 bucket create reze-bot-files
 pnpm db:remote
 pnpm wrangler secret put OWNER_CHAT_ID
 pnpm wrangler secret put ADMIN_TOKEN
@@ -89,9 +89,9 @@ pnpm run deploy
 ```
 
 - Dùng `pnpm run deploy`, **không phải** `pnpm deploy` (lệnh có sẵn của pnpm, làm việc khác).
-- Domain chính `ailanbot.likecactus.com` được gắn tự động khi deploy nhờ mục `routes` trong
+- Domain chính `reze.likecactus.com` được gắn tự động khi deploy nhờ mục `routes` trong
   `wrangler.toml` (zone `likecactus.com` phải nằm cùng tài khoản Cloudflare). Khi đã có domain,
-  địa chỉ `ailan-bot.<tài-khoản>.workers.dev` bị tắt; muốn giữ thì thêm `workers_dev = true` vào
+  địa chỉ `reze-bot.<tài-khoản>.workers.dev` bị tắt; muốn giữ thì thêm `workers_dev = true` vào
   `wrangler.toml`.
 
 Mỗi lần cập nhật code có migration mới trong `migrations/`: chạy `pnpm db:remote` **trước** `pnpm run deploy`.
@@ -107,7 +107,7 @@ Lệnh này:
 
 1. Hỏi `BOT_TOKEN` (ô nhập bị ẩn) và kiểm tra với Telegram.
 2. Đặt `BOT_TOKEN` và một `WEBHOOK_SECRET` ngẫu nhiên mới lên Cloudflare.
-3. Đăng ký webhook `https://ailanbot.likecactus.com/tg/<WEBHOOK_SECRET>`.
+3. Đăng ký webhook `https://reze.likecactus.com/tg/<WEBHOOK_SECRET>`.
 
 Không cần deploy lại. Dùng cùng lệnh này khi **đổi sang bot khác**: lịch sử, `OWNER_CHAT_ID`
 và mã đăng nhập đều giữ nguyên. Xoá bot cũ bằng `/deletebot` trong @BotFather sau khi bot mới chạy.
@@ -118,7 +118,7 @@ và mã đăng nhập đều giữ nguyên. Xoá bot cũ bằng `/deletebot` tro
 ```powershell
 pnpm wrangler secret put BOT_TOKEN
 pnpm wrangler secret put WEBHOOK_SECRET
-curl.exe "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=https://ailanbot.likecactus.com/tg/<WEBHOOK_SECRET>" -d "secret_token=<WEBHOOK_SECRET>"
+curl.exe "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=https://reze.likecactus.com/tg/<WEBHOOK_SECRET>" -d "secret_token=<WEBHOOK_SECRET>"
 ```
 
 Kết quả đúng: `{"ok":true,"result":true,"description":"Webhook was set"}`.
@@ -126,7 +126,7 @@ Kết quả đúng: `{"ok":true,"result":true,"description":"Webhook was set"}`.
 
 ## 5. Kiểm tra
 
-1. Mở https://ailanbot.likecactus.com, đăng nhập bằng `ADMIN_TOKEN`.
+1. Mở https://reze.likecactus.com, đăng nhập bằng `ADMIN_TOKEN`.
 2. Vào **Cài đặt → Kết nối Telegram**: Bot hiện `@tên-bot`, `OWNER_CHAT_ID` "Đã đặt",
    Webhook "Hoạt động", không có lỗi gần nhất.
 3. Nhắn "xin chào" cho bot trên Telegram: bot trả lời bằng AI, tin hiện ở tab **Hội thoại**.
@@ -144,7 +144,7 @@ pnpm wrangler tail
 Thêm vào `settings.toml` của app rồi khởi động lại app:
 
 ```toml
-bot_url = "https://ailanbot.likecactus.com"
+bot_url = "https://reze.likecactus.com"
 bot_token = "<ADMIN_TOKEN>"
 ```
 
@@ -164,13 +164,13 @@ Nhập mã mới, rồi đăng nhập lại trên trang và cập nhật `bot_to
 Không hoàn tác được. Nên sao lưu trước:
 
 ```powershell
-pnpm wrangler d1 export ailan-bot --remote --output backup.sql
+pnpm wrangler d1 export reze-bot --remote --output backup.sql
 ```
 
 - Chỉ xoá bot Telegram: `/deletebot` trong @BotFather.
 - Xoá Worker (gỡ luôn domain, secret): `pnpm wrangler delete`
-- Xoá database: `pnpm wrangler d1 delete ailan-bot`
-- Xoá bucket: làm trống `ailan-bot-files` trong Cloudflare Dashboard → R2, rồi
-  `pnpm wrangler r2 bucket delete ailan-bot-files`
+- Xoá database: `pnpm wrangler d1 delete reze-bot`
+- Xoá bucket: làm trống `reze-bot-files` trong Cloudflare Dashboard → R2, rồi
+  `pnpm wrangler r2 bucket delete reze-bot-files`
 
-Tài khoản Cloudflare này còn tài nguyên `honey-shop-*` không liên quan: chọn đúng tên `ailan-bot` khi xoá.
+Tài khoản Cloudflare này còn tài nguyên `honey-shop-*` không liên quan: chọn đúng tên `reze-bot` khi xoá.

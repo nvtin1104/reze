@@ -37,7 +37,7 @@ type Edit = {
 const REPEATS: [string, string][] = [["none", "Không lặp"], ["daily", "Hằng ngày"], ["weekdays", "Thứ 2 – Thứ 6"]];
 const SUB_FILTERS: [string, string][] = [["open", "Đang mở"], ["today", "Hôm nay"], ["done", "Đã xong"], ["all", "Tất cả"]];
 
-const LAYOUT_KEY = "ailan_keep_layout";
+const LAYOUT_KEY = "reze_keep_layout";
 const readLayout = (): "grid" | "list" => {
   try { return localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "grid"; } catch { return "grid"; }
 };

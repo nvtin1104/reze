@@ -1,7 +1,7 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-/* Finance Workspace: shares Ailan's Matcha Leaf Green & Warm Stationery theme, full-width layout */
+/* Finance Workspace: shares Reze's Dark Plum & Violet theme, full-width layout */
 .life-ws {
   min-height: 100vh;
   color: var(--fg);
@@ -103,12 +103,12 @@
 }
 
 :root {
-  /* Reze (Chainsaw Man) Dark Mysterious Theme: Jet Black + Plum Purple + Emerald Green + Pure White */
+  /* Reze Dark Plum & Violet Support Theme */
   --bg: #18181B;
-  --bg2: #20172C;
-  --cork-dot: rgba(43, 27, 61, 0.75);
+  --bg2: #241736;
+  --cork-dot: rgba(67, 43, 94, 0.55);
   --card: #2B1B3D;
-  --note-mint: #1D2E2B;
+  --note-mint: #261B3B;
   --note-yellow: #2D2338;
   --note-sage: #241936;
   --note-peach: #331D34;
@@ -118,26 +118,26 @@
   --notebook-line: #37224E;
   --margin-red: rgba(251, 113, 133, 0.35);
 
-  /* Accent: Emerald Green (#10B981) */
-  --accent: #10B981;
-  --accent-hi: #34D399;
-  --accent-soft: rgba(16, 185, 129, 0.16);
-  --accent-fg: #18181B;
+  /* Accent: Reze Violet Purple (#A855F7) */
+  --accent: #A855F7;
+  --accent-hi: #C084FC;
+  --accent-soft: rgba(168, 85, 247, 0.16);
+  --accent-fg: #FFFFFF;
   --pin-accent: #FB7185;
-  --tape-mint: rgba(16, 185, 129, 0.45);
+  --tape-mint: rgba(168, 85, 247, 0.42);
   --tape-gold: rgba(251, 191, 36, 0.45);
   --tape-coral: rgba(251, 113, 133, 0.45);
-  --ring: rgba(16, 185, 129, 0.35);
+  --ring: rgba(168, 85, 247, 0.35);
 
-  --ok: #10B981;
-  --ok-soft: rgba(16, 185, 129, 0.16);
+  --ok: #34D399;
+  --ok-soft: rgba(52, 211, 153, 0.15);
   --bad: #FB7185;
   --bad-soft: rgba(251, 113, 133, 0.16);
   --warn: #FBBF24;
   --warn-soft: rgba(251, 191, 36, 0.16);
 
-  --me-a: #10B981;
-  --me-b: #059669;
+  --me-a: #9333EA;
+  --me-b: #7E22CE;
   --bot: #2B1B3D;
 
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
@@ -193,18 +193,19 @@ label { display: block; font-size: 13px; font-weight: 700; color: var(--muted); 
 label.row { margin: 0; }
 
 button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; font-weight: 700;
-  border: 1.5px solid var(--line); background: var(--card); padding: 9px 16px; border-radius: 10px;
-  box-shadow: 1px 2px 5px rgba(24, 78, 52, 0.06);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-weight: 700;
+  font-size: 13.5px; line-height: 1.25;
+  border: 1.5px solid var(--line); background: var(--card); padding: 6px 12px; border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
   transition: background .15s, border-color .15s, box-shadow .15s, transform .15s, color .15s;
 }
-button:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+button:hover { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-soft); transform: translateY(-1px); }
 button:active { transform: translateY(1px); }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
-  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.25);
+  box-shadow: 0 2px 10px rgba(168, 85, 247, 0.28);
 }
 button.primary:hover {
   background: var(--accent-hi);
@@ -214,18 +215,18 @@ button.primary:hover {
 button.danger { color: var(--bad); }
 button.danger:hover { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
 button.ghost { border-color: transparent; background: transparent; box-shadow: none; }
-button.icon { padding: 7px; }
+button.icon { padding: 6px; }
 button:disabled { opacity: .65; cursor: not-allowed; box-shadow: none; transform: none; }
 button:disabled:hover { background: var(--card); color: inherit; border-color: var(--line); }
 button.primary:disabled {
-  background: rgba(16, 185, 129, 0.45);
+  background: rgba(168, 85, 247, 0.45);
   border-color: transparent;
   color: var(--accent-fg);
   box-shadow: none;
   opacity: 0.75;
 }
 button.primary:disabled:hover {
-  background: rgba(16, 185, 129, 0.45);
+  background: rgba(168, 85, 247, 0.45);
   color: var(--accent-fg);
 }
 
@@ -258,15 +259,15 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-hand); font-weight: 700; font-size: 26px; cursor: pointer; min-width: 0; }
 .logo {
   flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px;
-  background: var(--accent); border: 2px solid var(--accent-hi);
-  box-shadow: 0 3px 0 var(--accent-hi), 0 6px 14px rgba(86, 154, 70, 0.28);
+  background: linear-gradient(135deg, var(--accent), var(--me-b)); border: 2px solid var(--accent-hi);
+  box-shadow: 0 3px 0 var(--me-b), 0 6px 14px rgba(168, 85, 247, 0.32);
 }
 
 .sidenav {
   position: fixed; top: 0; left: 0; bottom: 0; z-index: 40; width: var(--nav-w);
   display: flex; flex-direction: column; gap: 6px; padding: 16px 12px;
   background: var(--card); border-right: 1.5px solid var(--line);
-  box-shadow: 4px 0 18px rgba(45, 72, 36, 0.05);
+  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.28);
   transition: width .22s ease, transform .22s ease;
 }
 .sidenav-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 14px; margin-bottom: 6px; border-bottom: 1.5px dashed var(--line); }
@@ -316,7 +317,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 .setup-banner .grow { flex: 1; color: var(--fg); }
-.setup-banner button { padding: 6px 14px; }
+.setup-banner button { padding: 4px 10px; font-size: 13px; }
 @keyframes rise { from { transform: translateY(8px); opacity: 0.9; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
@@ -343,7 +344,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   border-radius: 6px 6px 0 6px;
   padding: 22px 20px 20px;
   /* Dùng drop-shadow để bóng đổ ôm sát theo đường vát góc giấy đã cắt */
-  filter: drop-shadow(2px 6px 10px rgba(24, 78, 52, 0.1));
+  filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28));
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.28s ease;
   break-inside: avoid;
   margin-bottom: 22px;
@@ -359,17 +360,17 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   height: 22px;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--note-bg) 78%, #5D826B) 50%,
+    color-mix(in srgb, var(--note-bg) 78%, var(--accent)) 50%,
     transparent 50%
   );
   border-top-left-radius: 5px;
-  box-shadow: -2px -2px 4px rgba(24, 78, 52, 0.08);
+  box-shadow: -2px -2px 4px rgba(0, 0, 0, 0.18);
   pointer-events: none;
 }
 
 .sticky-note:hover {
   transform: translateY(-6px) rotate(0deg) !important;
-  filter: drop-shadow(6px 14px 20px rgba(24, 78, 52, 0.16));
+  filter: drop-shadow(6px 14px 20px rgba(0, 0, 0, 0.36));
   z-index: 15;
 }
 
@@ -435,7 +436,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
   background: rgba(255, 255, 255, 0.8);
 }
 .push-pin.green {
-  background: radial-gradient(circle at 35% 35%, #7CF0B8, var(--accent) 62%, #136B46);
+  background: radial-gradient(circle at 35% 35%, #E9D5FF, var(--accent) 62%, #6B21A8);
 }
 .push-pin.gold {
   background: radial-gradient(circle at 35% 35%, #FFE89E, #FFB82E 62%, #C2810A);
@@ -482,7 +483,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 /* Bố cục Trang chủ Bảng điều khiển (chỉ phần bảng chính của AI) */
 .board-main { max-width: 920px; margin: 0 auto; }
 .board-hero { padding: 28px 28px 22px; margin-bottom: 0; }
-.board-hero:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(24, 78, 52, 0.1)); }
+.board-hero:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28)); }
 .board-hero-head { justify-content: space-between; align-items: flex-start; border-bottom: 2px dashed var(--line); padding-bottom: 18px; }
 .board-edit-box { margin-top: 16px; padding: 16px; background: var(--bg); border-radius: 10px; border: 1.5px dashed var(--line); }
 .board-prompt-box { margin-top: 16px; padding: 14px 18px; background: color-mix(in srgb, var(--note-mint) 45%, transparent); border-left: 3px solid var(--accent); border-radius: 8px; }
@@ -551,7 +552,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 .spiral-ring {
   width: 20px;
   height: 8px;
-  background: linear-gradient(90deg, #178255, #47C98E, #178255);
+  background: linear-gradient(90deg, #6B21A8, #C084FC, #6B21A8);
   border-radius: 99px;
   box-shadow: 1px 2px 3px rgba(0, 0, 0, 0.2);
 }
@@ -603,7 +604,7 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 .auth-screen .hero h1 { font-size: 34px; margin-bottom: 4px; }
 .auth-screen .hero p { font-size: 14.5px; }
 .auth-screen .auth-card { width: 100%; margin-bottom: 14px; padding: 24px 24px 22px; }
-.auth-card:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(24, 78, 52, 0.1)); }
+.auth-card:hover { transform: none !important; filter: drop-shadow(2px 6px 10px rgba(0, 0, 0, 0.28)); }
 .auth-screen button:hover, .auth-screen button:active { transform: none; }
 .auth-actions {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 18px;
@@ -622,8 +623,8 @@ pre { background: var(--accent-soft); border-radius: 8px; padding: 12px; overflo
 
 /* Telegram login: QR + code + actions */
 a.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; text-decoration: none;
-  border: 1.5px solid var(--line); background: var(--card); color: var(--fg); padding: 9px 16px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 13.5px; text-decoration: none;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--fg); padding: 6px 12px; border-radius: 8px;
 }
 a.btn.primary { background: var(--accent); border-color: var(--accent-hi); color: #fff; box-shadow: 0 3px 0 var(--accent-hi); }
 a.btn.primary:hover { background: var(--accent-hi); }
@@ -699,7 +700,7 @@ a.btn.primary:hover { background: var(--accent-hi); }
 .row-msg.grouped .avatar { background: transparent; }
 .bubble {
   max-width: min(640px, 78%); padding: 10px 14px 6px; border-radius: 16px 16px 16px 4px;
-  background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(45, 72, 36, 0.06);
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 .row-msg.mine .bubble { background: var(--me-b); border-color: var(--me-b); color: #fff; border-radius: 16px 16px 4px 16px; }
 .row-msg.theirs.grouped .bubble { border-top-left-radius: 6px; }
@@ -753,7 +754,7 @@ a.btn.primary:hover { background: var(--accent-hi); }
 }
 .chip:hover { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-soft); transform: translateY(-1px); }
 .seg { display: inline-flex; gap: 6px; padding: 5px; background: var(--accent-soft); border-radius: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-.seg button { border: 0; background: transparent; padding: 7px 15px; border-radius: 8px; color: var(--muted); box-shadow: none; }
+.seg button { border: 0; background: transparent; padding: 5px 12px; font-size: 13px; border-radius: 7px; color: var(--muted); box-shadow: none; }
 .seg button:hover { background: transparent; color: var(--accent-hi); transform: none; }
 .seg button.on { background: var(--card); color: var(--accent-hi); box-shadow: var(--shadow); }
 
@@ -842,19 +843,19 @@ input.mini { width: 90px; padding: 4px 8px; font-size: 13px; }
   .two, .pick-row { grid-template-columns: 1fr; }
 }
 
-/* ---------- Keep-style Notebook Workspace (Matcha Leaf Green & Warm Stationery) ---------- */
+/* ---------- Keep-style Notebook Workspace (Reze Dark Plum & Violet) ---------- */
 .keep-ws { display: flex; flex-direction: column; gap: 18px; }
 .keep-topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
 .keep-nav {
   display: inline-flex; align-items: center; gap: 4px; padding: 4px;
-  background: var(--card); border: 1.5px solid var(--line); border-radius: 12px;
-  box-shadow: 0 2px 6px rgba(45, 72, 36, 0.05); flex-wrap: wrap;
+  background: var(--card); border: 1.5px solid var(--line); border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); flex-wrap: wrap;
 }
 .keep-nav button {
-  border: 0; background: transparent; box-shadow: none; padding: 7px 13px; border-radius: 9px;
-  font-size: 13.5px; color: var(--muted);
+  border: 0; background: transparent; box-shadow: none; padding: 5px 11px; border-radius: 7px;
+  font-size: 13px; color: var(--muted);
 }
 .keep-nav button:hover { background: var(--accent-soft); color: var(--accent-hi); transform: none; }
 .keep-nav button.on { background: var(--accent); color: #fff; }
@@ -942,7 +943,7 @@ input.mini { width: 90px; padding: 4px 8px; font-size: 13px; }
 }
 .keep-card:hover {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 6px 18px rgba(45, 72, 36, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
 }
 .keep-card.is-done { opacity: 0.78; }
 .keep-pin-btn {

@@ -22,7 +22,7 @@ type Note = {
   attachments?: Att[];
 };
 
-const LAYOUT_KEY = "ailan_keep_layout";
+const LAYOUT_KEY = "reze_keep_layout";
 const readLayout = (): "grid" | "list" => {
   try { return localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "grid"; } catch { return "grid"; }
 };

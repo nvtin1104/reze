@@ -56,8 +56,8 @@ export function Icon({ name, size = 18, class: cls = "" }: { name: IconName; siz
 export function Logo({ size = 40 }: { size?: number }) {
   return (
     <span class="logo" style={`width:${size}px;height:${size}px`}>
-      <svg width={size * 0.58} height={size * 0.58} viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d={P.leaf} />
+      <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d={P.sparkle} />
       </svg>
     </span>
   );

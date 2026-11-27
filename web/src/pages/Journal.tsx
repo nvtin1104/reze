@@ -29,7 +29,7 @@ export function Journal({ onGo }: { onGo: (tab: string) => void }) {
 
   useEffect(() => { load(); }, []);
 
-  const botName = settings.bot_name || "Ailan";
+  const botName = settings.bot_name || "Reze";
   const userName = settings.user_name || "Bạn";
   const tz = Number(settings.timezone ?? 7);
 
