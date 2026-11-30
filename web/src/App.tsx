@@ -52,12 +52,12 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
   return (
     <div class={`auth-screen ${tgOk && !usePw ? "auth-wide" : ""}`}>
       <div class="hero">
-        <Logo size={48} />
+        <Logo size={36} />
         <h1>Không Gian Cá Nhân Reze</h1>
         <p>Đăng nhập để mở không gian làm việc cùng Reze</p>
       </div>
       {tgOk && !usePw && (
-        <div class="sticky-note note-ivory auth-card">
+        <div class="card auth-card">
           <label style="margin-top:0">Đăng nhập bằng Telegram</label>
           <TgLogin onOk={onOk} />
         </div>
@@ -66,26 +66,26 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
         <div class="auth-actions">
           {demoOk && (
             <button type="button" class="demo-btn" disabled={busy} onClick={enterDemo}>
-              <Icon name="sparkle" size={16} /> {busy ? "Đang vào…" : "Vào chế độ dùng thử"}
+              <Icon name="sparkle" size={14} /> {busy ? "Đang vào…" : "Vào chế độ dùng thử"}
             </button>
           )}
           <a href="#" onClick={(e) => { e.preventDefault(); setUsePw(true); }}>Đăng nhập bằng mật khẩu</a>
         </div>
       ) : (
         <>
-          <form class="sticky-note note-ivory auth-card" onSubmit={submit}>
+          <form class="card auth-card" onSubmit={submit}>
             <label style="margin-top:0">Mật khẩu đăng nhập</label>
             <div class="field-icon">
-              <Icon name="lock" />
+              <Icon name="lock" size={14} />
               <input type="password" autoFocus value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} placeholder="Nhập mật khẩu của bạn" />
             </div>
             {err && <div class="err">{err}</div>}
-            <p style="margin:16px 0 0"><button class="primary" style="width:100%" disabled={!pw.trim() || busy}>{busy ? "Đang kiểm tra…" : "Đăng nhập"}</button></p>
+            <p style="margin:12px 0 0"><button class="primary" style="width:100%" disabled={!pw.trim() || busy}>{busy ? "Đang kiểm tra…" : "Đăng nhập"}</button></p>
           </form>
           <div class="auth-actions">
             {demoOk && (
               <button type="button" class="demo-btn" disabled={busy} onClick={enterDemo}>
-                <Icon name="sparkle" size={16} /> {busy ? "Đang vào…" : "Vào chế độ dùng thử"}
+                <Icon name="sparkle" size={14} /> {busy ? "Đang vào…" : "Vào chế độ dùng thử"}
               </button>
             )}
             {tgOk && (
@@ -179,7 +179,9 @@ export function App() {
     return <div class="muted" style="padding:40px;text-align:center">Đang chuyển tới Hôm nay…</div>;
   }
 
-  const title = TABS.find(([k]) => k === cur)?.[1] ?? "";
+  const curTab = TABS.find(([k]) => k === cur);
+  const title = curTab?.[1] ?? "";
+  const curIcon: IconName = curTab?.[2] ?? "sparkle";
   const logout = () => {
     if (!confirm("Đăng xuất khỏi trang này?")) return;
     // Revoke a Telegram session on the server too (no-op for the admin password / token).
@@ -191,34 +193,41 @@ export function App() {
       <aside class="sidenav" aria-label="Điều hướng">
         <div class="sidenav-head">
           <div class="brand" onClick={() => go("today")} title="Reze">
-            <Logo size={34} />
+            <Logo size={22} />
             <span class="name">Reze</span>
           </div>
           <button class="icon ghost collapse-btn" onClick={toggle} aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"} title={collapsed ? "Mở rộng" : "Thu gọn"}>
-            <Icon name="panel" size={18} />
+            <Icon name="panel" size={15} />
           </button>
-          <button class="icon ghost close-btn" onClick={() => setDrawer(false)} aria-label="Đóng menu"><Icon name="x" size={20} /></button>
+          <button class="icon ghost close-btn" onClick={() => setDrawer(false)} aria-label="Đóng menu"><Icon name="x" size={16} /></button>
         </div>
+        <div class="sidenav-section-lbl">Không gian</div>
         <nav class="sidenav-list">
           {TABS.map(([k, l, ic]) => (
             <a href={`#${k}`} class={cur === k ? "on" : ""} aria-current={cur === k ? "page" : undefined} title={collapsed ? l : undefined}>
-              <Icon name={ic} size={19} /><span class="lbl">{l}</span>
+              <Icon name={ic} size={15} /><span class="lbl">{l}</span>
             </a>
           ))}
         </nav>
-        {!st.done && <a href="#settings/setup" class="sidenav-setup" title="Kết nối bot"><Icon name="bot" size={18} /><span class="lbl">Kết nối bot</span></a>}
+        {!st.done && <a href="#settings/setup" class="sidenav-setup" title="Kết nối bot"><Icon name="bot" size={15} /><span class="lbl">Kết nối bot</span></a>}
         <SideProfile collapsed={collapsed} onLogout={logout} />
       </aside>
-      <header class="mobilebar">
-        <button class="icon ghost" aria-label="Mở menu" onClick={() => setDrawer(true)}><Icon name="menu" size={22} /></button>
-        <div class="brand" onClick={() => go("today")}><Logo size={30} /><span class="name">Reze</span></div>
-        <span class="mobile-title">{title}</span>
-      </header>
       <div class="main-col">
+        <header class="topbar">
+          <button class="icon ghost topbar-menu" aria-label="Mở menu" onClick={() => setDrawer(true)}>
+            <Icon name="menu" size={17} />
+          </button>
+          <span class="topbar-root" onClick={() => go("today")}>Reze</span>
+          <span class="topbar-sep">/</span>
+          <span class="topbar-crumb">
+            <Icon name={curIcon} size={14} />
+            <span>{title}</span>
+          </span>
+        </header>
         {/* Keep banner mounted whenever setup incomplete — hiding on #settings was shifting the stage. */}
         {!st.done && (
           <div class={`setup-banner ${cur === "settings" ? "is-dim" : ""}`}>
-            <Icon name="alert" size={18} />
+            <Icon name="alert" size={15} />
             <span class="grow">Bot Telegram chưa được kết nối. Bạn vẫn dùng web bình thường.</span>
             {cur !== "settings" && (
               <button type="button" onClick={() => go("settings/setup")}>Thiết lập</button>
@@ -287,10 +296,10 @@ function SideProfile({ collapsed, onLogout }: { collapsed: boolean; onLogout: ()
   return (
     <div class="side-profile">
       <a href="#settings/persona" class="who" title={collapsed ? `${name} (${sub})` : "Cá nhân hóa"}>
-        <Avatar src={p?.user?.avatar} name={name} size={36} />
+        <Avatar src={p?.user?.avatar} name={name} size={26} />
         <span class="lbl who-text"><b>{name}</b><small>{sub}</small></span>
       </a>
-      <button class="icon ghost logout-btn" onClick={onLogout} title="Đăng xuất" aria-label="Đăng xuất"><Icon name="logout" size={18} /></button>
+      <button class="icon ghost logout-btn" onClick={onLogout} title="Đăng xuất" aria-label="Đăng xuất"><Icon name="logout" size={15} /></button>
     </div>
   );
 }

@@ -44,15 +44,15 @@ export function SpendPane({
   const donut = {
     labels: cats.map((c) => c.category),
     values: cats.map((c) => c.this_month),
-    colors: cats.map((c) => CAT_COLORS[c.category] || "#5D3E5E"),
+    colors: cats.map((c) => CAT_COLORS[c.category] || "#2383E2"),
   };
 
   return (
     <div class="bento">
-      <div class="page-head" style="margin-bottom:4px">
-        <h2 style="font-size:22px">Chi tiêu</h2>
-        <button type="button" onClick={onGoWallets}><Icon name="wallet" size={15} /> Ví</button>
-        <button type="button" onClick={onGoStats}><Icon name="board" size={15} /> Thống kê</button>
+      <div class="page-head" style="margin-bottom:2px">
+        <h2>Chi tiêu</h2>
+        <button type="button" onClick={onGoWallets}><Icon name="wallet" size={14} /> Ví</button>
+        <button type="button" onClick={onGoStats}><Icon name="board" size={14} /> Thống kê</button>
       </div>
       <div class="bento-cell">
         <h3>Theo danh mục · {data.summary.month}</h3>
@@ -65,16 +65,16 @@ export function SpendPane({
           Tổng tháng: <b style="color:var(--fg)">{vnd(data.summary.month_spent)}</b>
         </div>
       </div>
-      <div class="bento-cell" style="padding:12px 14px">
-        <h3 style="padding:0 6px">Lịch sử gần đây</h3>
+      <div class="bento-cell" style="padding:10px 12px">
+        <h3 style="padding:0 4px">Lịch sử gần đây</h3>
         {data.expenses.slice(0, 40).map((e) => (
           <SwipeItem key={e.id} onDelete={() => remove(e)}>
-            <div class="row" style="padding:12px 14px;gap:10px">
+            <div class="row" style="padding:8px 8px;gap:8px">
               <div class="grow" style="min-width:0">
-                <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.description}</div>
-                <div class="muted" style="font-size:12px">{e.date} · {e.category} · {e.wallet_name}</div>
+                <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.description}</div>
+                <div class="muted" style="font-size:11.5px">{e.date} · {e.category} · {e.wallet_name}</div>
               </div>
-              <b style="flex:none">{vnd(e.amount)}</b>
+              <b style="flex:none;font-size:13px;font-variant-numeric:tabular-nums">{vnd(e.amount)}</b>
             </div>
           </SwipeItem>
         ))}

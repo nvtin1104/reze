@@ -73,11 +73,11 @@ export default function LifeWorkspace({
       <aside class="sidenav hidden md:flex" aria-label="Điều hướng chi tiêu">
         <div class="sidenav-head">
           <div class="brand" onClick={() => onSub("overview")} title="Reze Chi Tiêu">
-            <Logo size={34} />
+            <Logo size={22} />
             <span class="name">Chi Tiêu</span>
           </div>
           <button type="button" class="icon ghost collapse-btn" onClick={onBack} title="Quay lại Reze" aria-label="Quay lại Reze">
-            <Icon name="back" size={18} />
+            <Icon name="back" size={15} />
           </button>
         </div>
 
@@ -94,41 +94,40 @@ export default function LifeWorkspace({
               class={tab === n.id ? "on" : ""}
               onClick={(e) => { e.preventDefault(); onSub(n.id); }}
             >
-              <Icon name={n.icon} size={19} /><span class="lbl">{n.label}</span>
+              <Icon name={n.icon} size={15} /><span class="lbl">{n.label}</span>
             </a>
           ))}
         </nav>
 
-        <div class="mt-auto space-y-1.5 border-t border-dashed border-[var(--line)] pt-2.5">
-          <button type="button" class="primary w-full" style="padding:6px 10px;font-size:12.5px" onClick={() => setModal({ open: true, editing: null })}>
+        <div class="mt-auto space-y-1.5 border-t border-[var(--line)] pt-2">
+          <button type="button" class="primary w-full" onClick={() => setModal({ open: true, editing: null })}>
             <Icon name="plus" size={14} /> Ghi thu / chi
           </button>
           <div class="grid grid-cols-2 gap-1.5">
-            <button type="button" class="w-full" style="padding:5px 8px;font-size:11.5px" onClick={() => downloadCsv(tab === "wallets" ? "transfers" : "expenses")}>
+            <button type="button" class="w-full" onClick={() => downloadCsv(tab === "wallets" ? "transfers" : "expenses")}>
               <Icon name="download" size={13} /> Xuất CSV
             </button>
-            <button type="button" class="ghost w-full" style="color:var(--muted);padding:5px 8px;font-size:11.5px" onClick={onBack}>
+            <button type="button" class="ghost w-full" onClick={onBack}>
               <Icon name="back" size={13} /> Quay lại
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Full-width Main Column */}
-      <div class="flex min-w-0 flex-1 flex-col md:ml-[var(--nav-w)]">
+      {/* Main Column (grid column 2 inside .shell — no duplicate margin-left) */}
+      <div class="main-col overflow-y-auto">
         {/* Mobile Topbar */}
-        <header class="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--card)] px-3 py-2 md:hidden">
+        <header class="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-1.5 md:hidden">
           <button type="button" class="icon ghost" onClick={onBack} aria-label="Quay lại Reze">
-            <Icon name="back" size={20} />
+            <Icon name="back" size={17} />
           </button>
-          <input type="month" value={month} style="width:140px;padding:5px 8px" onInput={(e) => setMonth((e.target as HTMLInputElement).value)} />
-          <button type="button" class="primary" style="padding:6px 10px;font-size:12.5px" onClick={() => setModal({ open: true, editing: null })}>
+          <input type="month" value={month} style="width:136px;padding:4px 8px" onInput={(e) => setMonth((e.target as HTMLInputElement).value)} />
+          <button type="button" class="primary" onClick={() => setModal({ open: true, editing: null })}>
             <Icon name="plus" size={13} /> Thu / Chi
           </button>
         </header>
 
-        {/* Full-Width Content (no max-w constraint) */}
-        <main class="w-full flex-1 px-3 py-4 pb-20 md:px-5 md:py-4 md:pb-8">
+        <main class="w-full flex-1 px-3 py-3 pb-20 md:px-6 md:py-4 md:pb-8">
           <div class="page-head">
             <div>
               <span class="tag" style="margin-bottom:2px">Không gian tài chính · Tháng {month}</span>

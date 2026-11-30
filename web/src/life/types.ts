@@ -70,20 +70,20 @@ export type DashboardData = {
   meta: { categories: string[] };
 };
 
-/** Reze palette only — plum / bomb / emerald (+ soft mixes) */
+/** Notion-harmonized chart palette */
 export const CAT_COLORS: Record<string, string> = {
-  "Ăn uống": "#5D3E5E",
-  "Đi chợ": "#7A5A7B",
-  "Di chuyển": "#FF4C29",
-  "Nhà ở": "#C96B58",
-  "Hóa đơn": "#059669",
-  "Mua sắm": "#5D3E5E",
-  "Sức khỏe": "#FF4C29",
-  "Giải trí": "#7A5A7B",
-  "Học tập": "#059669",
-  "Công việc": "#4A314B",
-  "Gia đình & Quà": "#FF4C29",
-  "Khác": "#9A8A9B",
+  "Ăn uống": "#2383E2",
+  "Đi chợ": "#0F7B6C",
+  "Di chuyển": "#D9730D",
+  "Nhà ở": "#6940A5",
+  "Hóa đơn": "#DFAB01",
+  "Mua sắm": "#AD1A72",
+  "Sức khỏe": "#E03E3E",
+  "Giải trí": "#448361",
+  "Học tập": "#337EA9",
+  "Công việc": "#37352F",
+  "Gia đình & Quà": "#C14C8A",
+  "Khác": "#9B9A97",
 };
 
 export function vnd(n: number): string {

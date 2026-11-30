@@ -48,21 +48,21 @@ export function TasksPane({
 
   return (
     <div class="bento">
-      <div class="page-head" style="margin-bottom:4px">
-        <h2 style="font-size:22px">Công việc</h2>
+      <div class="page-head" style="margin-bottom:2px">
+        <h2>Công việc</h2>
       </div>
-      <div class="seg" style="justify-content:center">
+      <div class="seg">
         {([["open", "Đang mở"], ["today", "Hôm nay"], ["done", "Xong"], ["all", "Tất cả"]] as const).map(([k, l]) => (
           <button type="button" class={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>
         ))}
       </div>
       {err && <div class="err">{err}</div>}
-      <div class="bento-cell" style="padding:10px 12px">
+      <div class="bento-cell" style="padding:6px 10px">
         {list.length === 0 ? (
           <div class="empty">Không có công việc</div>
         ) : list.map((t) => (
           <SwipeItem key={t.id} onDelete={() => remove(t)}>
-            <div class="task-row" style="padding:12px 10px;border:0;margin:0" onClick={() => onOpen(t)}>
+            <div class="task-row" style="padding:8px 6px;border:0;margin:0" onClick={() => onOpen(t)}>
               <button
                 type="button"
                 class={`task-check ${t.done ? "on" : ""}`}

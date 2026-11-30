@@ -16,10 +16,10 @@ export function FabMenu({
       {open && (
         <div class="fab-menu">
           <button type="button" class="fab-opt expense" onClick={onExpense}>
-            <Icon name="wallet" size={16} /> Thêm Chi tiêu
+            <Icon name="wallet" size={14} /> Thêm Chi tiêu
           </button>
           <button type="button" class="fab-opt task" onClick={onTask}>
-            <Icon name="todo" size={16} /> Thêm Công việc
+            <Icon name="todo" size={14} /> Thêm Công việc
           </button>
         </div>
       )}
@@ -30,7 +30,7 @@ export function FabMenu({
         aria-label={open ? "Đóng" : "Thêm mới"}
         aria-expanded={open}
       >
-        <Icon name="plus" size={26} />
+        <Icon name="plus" size={20} />
       </button>
     </div>
   );

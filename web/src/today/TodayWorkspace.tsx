@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { Icon, IconName } from "../Icon";
 import { curMonth, LifeSummary } from "../life/types";
 import { BudgetBento } from "./BudgetBento";
 import { ExpenseQuickAdd } from "./ExpenseQuickAdd";
@@ -12,7 +13,12 @@ import { TasksPane } from "./TasksPane";
 type Pane = "tasks" | "hub" | "spend";
 type Sheet = null | "expense" | "task";
 
-const ORDER: Pane[] = ["tasks", "hub", "spend"];
+const ORDER: Pane[] = ["hub", "tasks", "spend"];
+const VIEW_TABS: { id: Pane; label: string; icon: IconName }[] = [
+  { id: "hub", label: "Hôm nay", icon: "sparkle" },
+  { id: "tasks", label: "Công việc", icon: "todo" },
+  { id: "spend", label: "Chi tiêu", icon: "wallet" },
+];
 
 function parsePane(sub?: string): Pane {
   if (sub === "tasks" || sub === "todos") return "tasks";
@@ -92,19 +98,22 @@ export default function TodayWorkspace({
 
   return (
     <div class="today-ws">
-      <div class="today-dots" role="tablist" aria-label="Chế độ Hôm nay">
-        {ORDER.map((p) => (
-          <button
-            key={p}
-            type="button"
-            class={pane === p ? "on" : ""}
-            aria-label={p === "tasks" ? "Công việc" : p === "hub" ? "Hôm nay" : "Chi tiêu"}
-            aria-selected={pane === p}
-            onClick={() => goPane(p)}
-          />
-        ))}
+      <div class="today-tabs-bar">
+        <div class="today-tabs" role="tablist" aria-label="Chế độ Hôm nay">
+          {VIEW_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              class={`today-tab ${pane === t.id ? "on" : ""}`}
+              aria-selected={pane === t.id}
+              onClick={() => goPane(t.id)}
+            >
+              <Icon name={t.icon} size={13} /> {t.label}
+            </button>
+          ))}
+        </div>
       </div>
-      <p class="pager-hint">Vuốt sang trái: Chi tiêu · Vuốt sang phải: Công việc</p>
 
       <div
         class="today-pager"
@@ -125,7 +134,7 @@ export default function TodayWorkspace({
         >
           <div class="bento">
             <div class="page-head" style="margin-bottom:0">
-              <h2 style="font-size:24px;margin:0">Hôm nay</h2>
+              <h2>Hôm nay</h2>
             </div>
             <BudgetBento summary={summary} />
             <TodayTasks todos={todos} onChange={refresh} onOpen={setDetail} />
