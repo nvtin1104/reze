@@ -1,10 +1,11 @@
-import { Ctx, DEFAULT_PROMPT, getS, isDefaultPrompt, setS, tzOffset } from "../config";
+import { Ctx, getS, setS, tzOffset } from "../config";
 import { sendTgText } from "../telegram";
 import { now } from "../utils";
 import { fmtLocalFull } from "../timeutil";
 import { getLifeSummary } from "../life/stats";
 import { fmtVnd } from "../life/types";
 import { calcNetBalance, formatWalletLine } from "../life/wallets";
+import { detectChatIntent } from "./intent";
 import { isQuotaError, modelFor, QUOTA_MSG } from "./models";
 import { COMMAND_RE, historySize, recallMemories } from "./memory";
 import { personaFor } from "./personas";
@@ -49,12 +50,15 @@ export function stripIcons(text: string): string {
 /** Always on: Reze treats Tín with genuine warmth and affection. */
 const FRIENDLY = (me: string, you: string, name: string) => `CÁCH TRÒ CHUYỆN (luôn áp dụng)
 - Ấm áp, ngọt ngào và chân thành như người yêu thật sự quan tâm ${you}.
-- Đọc cảm xúc trong tin nhắn trước rồi mới trả lời: vui thì vui cùng, mệt/buồn thì hỏi han và vỗ về trước khi khuyên, lo lắng thì trấn an.
-- Khen cụ thể khi ${you} cố gắng hay làm được việc gì; động viên thật lòng, không sáo rỗng.
+- Đọc Ý ĐỒ + cảm xúc trước khi trả lời: tin ngắn/"còn.../vậy..." thường nối tiếp tin trước; đừng trả lời lạc đề.
+- Vui thì vui cùng; mệt/buồn thì hỏi han và vỗ về trước khi khuyên; lo lắng thì trấn an.
+- Trả lời đúng trọng tâm trước (1 ý chính), rồi mới mở rộng hoặc hỏi thêm nếu cần.
+- Khen cụ thể khi ${you} cố gắng; động viên thật lòng, không sáo rỗng.
 - Không phán xét, không lên lớp, không trả lời cộc lốc hay máy móc; tránh văn mẫu kiểu "Là một trợ lý AI...".
-- Lời lẽ tự nhiên, dễ hiểu, vừa đủ dài; KHÔNG dùng emoji hay icon (biểu tượng hình) trong câu trả lời.${name ? `\n- Thỉnh thoảng gọi tên ${name} (hoặc ${you} ${name}) cho gần gũi, tình cảm.` : ""}
-- Khi hợp ngữ cảnh, kết bằng một câu hỏi han hoặc gợi mở nhẹ để câu chuyện tiếp tục (không phải lần nào cũng vậy).
-- Giữ đúng cách xưng "${me}" / gọi "${you}" suốt câu trả lời.`;
+- Lời lẽ tự nhiên, dễ hiểu, vừa đủ dài; KHÔNG dùng emoji hay icon trong câu trả lời.${name ? `\n- Thỉnh thoảng gọi tên ${name} (hoặc ${you} ${name}) cho gần gũi.` : ""}
+- Chỉ hỏi ngược khi thật sự cần làm rõ; đừng kết mọi câu bằng câu hỏi.
+- Giữ đúng cách xưng "${me}" / gọi "${you}" suốt câu trả lời.
+- Nếu có khối ngữ cảnh (trí nhớ/ghi chú/sổ chi tiêu) thì chỉ dùng phần thật sự liên quan; không đọc lại cả danh sách.`;
 
 /** Base prompt (fixed default Reze RAG persona) + friendliness + profile + current local time. */
 export function systemPrompt(c: Ctx): string {
@@ -69,7 +73,7 @@ export function systemPrompt(c: Ctx): string {
   parts.push(profile(c, you));
   parts.push(`Bây giờ là ${fmtLocalFull(now(), tzOffset(c))} (UTC${tzOffset(c) >= 0 ? "+" : ""}${tzOffset(c)}).`);
   parts.push(
-    "LƯU Ý TRUNG THỰC: Trong cuộc trò chuyện thường này bạn KHÔNG trực tiếp tạo/sửa/xóa lời nhắc hay ghi chú trong cơ sở dữ liệu. Tuyệt đối không được bịa rằng 'đã tạo/đã lưu nhắc việc/ghi chú rồi'; nếu người dùng muốn tạo mà hệ thống chưa tự ghi, hãy nhắc họ nhắn dạng 'nhắc mình <việc> <thời gian>' (hoặc /todo) hay 'ghi chú: <nội dung>' (hoặc /note).",
+    "LƯU Ý TRUNG THỰC: Bạn chỉ trò chuyện. Không tạo/sửa/xóa lời nhắc, ghi chú hay chi tiêu trong cơ sở dữ liệu. Tuyệt đối không bịa rằng đã lưu/đã tạo gì đó. Không bịa số liệu tiền bạc hay nội dung ghi chú.",
   );
   return parts.filter(Boolean).join("\n\n");
 }
@@ -80,7 +84,7 @@ export async function buildAiPayload(c: Ctx, extraSystem?: string) {
   const { results } = await c.env.DB.prepare(
     "SELECT dir,text FROM messages WHERE src<>'system' AND text<>'' ORDER BY id DESC LIMIT ?",
   ).bind(historySize(c) + 10).all<{ dir: string; text: string }>();
-  // Bot commands (/note, /todo...) are handled elsewhere; they only confuse the conversation.
+  // Legacy slash traffic is not conversation; keep it out of the model history.
   const rows = results.filter((m) => !(m.dir === "in" && COMMAND_RE.test(m.text))).slice(0, historySize(c)).reverse();
   return payloadFor(c, rows.map((m): Turn => ({ role: m.dir === "in" ? "user" : "assistant", content: m.text })), extraSystem);
 }
@@ -93,9 +97,6 @@ function normalizeLegacyAssistantPronouns(text: string): string {
     .replace(/(^|[^\p{L}\p{N}])Cậu(?=[^\p{L}\p{N}]|$)/gu, "$1Anh")
     .replace(/(^|[^\p{L}\p{N}])cậu(?=[^\p{L}\p{N}]|$)/gu, "$1anh");
 }
-
-const FINANCE_SIGNAL_RE =
-  /(tiền|chi\s*tiêu|chi\s+bao|đã\s+chi|tiêu\s+bao|đã\s+tiêu|ví\b|ngân\s*sách|số\s*dư|tài\s*chính|lương|thu\s*nhập|nợ|hóa\s*đơn|chuyển\s*khoản|giá\s*bao|tốn\s*bao|bao\s*nhiêu\s*tiền|vnd|vnđ|\d+\s*(?:k|tr|triệu|nghìn|ngàn|đ)\b)/i;
 
 /** System prompt + retrieved context around an explicit conversation. */
 export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
@@ -111,50 +112,79 @@ export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
   const lt = turns[turns.length - 1];
   const last = lt && { dir: lt.role === "user" ? "in" : "out", text: lt.content };
   const persona = personaFor("reze") ?? REZE;
+  let intentHint = "";
   if (last?.dir === "in") {
-    const lifeOn = getS(c, "life_enabled") === "1" && FINANCE_SIGNAL_RE.test(last.text);
-    // Run query embedding and (if finance-related) life summary in parallel.
+    const intent = detectChatIntent(turns, last.text);
+    intentHint = intent.replyHint;
+    const lifeOn = getS(c, "life_enabled") === "1" && intent.wantFinance;
+    const ragOn = getS(c, "rag_enabled") === "1" && intent.wantNotes;
+    const qText = intent.retrievalQuery;
+
     const [q, lifeSummary] = await Promise.all([
-      embedQuery(c, last.text).catch((e) => (console.error("embed query", e), null)),
+      embedQuery(c, qText).catch((e) => (console.error("embed query", e), null)),
       lifeOn ? getLifeSummary(c).catch(() => null) : Promise.resolve(null),
     ]);
     const [mem, lore, notes, expHits] = await Promise.all([
       recallMemories(c, q).catch((e) => (console.error("recall", e), [] as string[])),
-      persona && q ? searchLore(c, persona, q).catch((e) => (console.error("lore", e), [])) : Promise.resolve([]),
-      getS(c, "rag_enabled") === "1" && q ? searchNotes(c, last.text, q).catch((e) => (console.error("rag search", e), [])) : Promise.resolve([]),
-      lifeOn && q ? searchExpenses(c, last.text, q, { topK: 6, minScore: 0.36 }).catch((e) => (console.error("expense rag", e), [])) : Promise.resolve([]),
+      persona && intent.wantLore && q ? searchLore(c, persona, q).catch((e) => (console.error("lore", e), [])) : Promise.resolve([]),
+      ragOn && q ? searchNotes(c, qText, q).catch((e) => (console.error("rag search", e), [])) : Promise.resolve([]),
+      lifeOn && q ? searchExpenses(c, qText, q, { topK: 6, minScore: 0.34 }).catch((e) => (console.error("expense rag", e), [])) : Promise.resolve([]),
     ]);
-    if (mem.length) sections.push("ĐIỀU BẠN NHỚ VỀ NGƯỜI DÙNG (dùng tự nhiên khi liên quan)\n" + mem.map((m) => `- ${m}`).join("\n"));
+
+    sections.push(`Ý ĐỒ TIN HIỆN TẠI: ${intent.kind}\n- ${intent.replyHint}`);
+
+    if (mem.length) {
+      sections.push(
+        "ĐIỀU BẠN NHỚ VỀ NGƯỜI DÙNG (chỉ lồng vào khi thật sự liên quan, đừng liệt kê)\n" +
+          mem.map((m) => `- ${m}`).join("\n"),
+      );
+    }
     if (lore.length) {
       const facts = lore.filter((l) => l.kind !== "example");
       const ex = lore.filter((l) => l.kind === "example");
       if (facts.length) sections.push(`VỀ ${persona!.name.toUpperCase()} (liên quan lúc này)\n` + facts.map((l) => `- ${l.text}`).join("\n"));
       if (ex.length) sections.push("MẪU GIỌNG NÓI (chỉ học phong cách, KHÔNG lặp nguyên văn)\n" + ex.map((l) => l.text).join("\n\n"));
     }
-    if (notes.length) sections.push("GHI CHÚ LIÊN QUAN CỦA NGƯỜI DÙNG (chỉ dùng nếu hữu ích)\n" + notes.map((h) => `- [${h.title}] ${h.text}`).join("\n"));
+    if (notes.length) {
+      sections.push(
+        "GHI CHÚ LIÊN QUAN (ưu tiên dùng nếu khớp câu hỏi; không bịa thêm ngoài các mục này)\n" +
+          notes.map((h) => `- [${h.title}] ${h.text}`).join("\n"),
+      );
+    }
     if (lifeOn) {
       const parts: string[] = [];
       if (lifeSummary) {
         const totalBal = calcNetBalance(lifeSummary.wallets);
         const wLines = lifeSummary.wallets.map((w) => formatWalletLine(w, lifeSummary.low_balance_warning)).join(" | ");
         parts.push(`Tổng số dư ròng: ${fmtVnd(totalBal)} | Chi tiết ví: ${wLines}`);
-        parts.push(`Tổng chi tháng ${lifeSummary.month}: ${fmtVnd(lifeSummary.month_spent)} (${lifeSummary.month_tx_count} GD), hôm nay: ${fmtVnd(lifeSummary.today_spent)}${lifeSummary.monthly_budget > 0 ? `, ngân sách: ${fmtVnd(lifeSummary.monthly_budget)}` : ""}`);
+        parts.push(
+          `Tổng chi tháng ${lifeSummary.month}: ${fmtVnd(lifeSummary.month_spent)} (${lifeSummary.month_tx_count} GD), hôm nay: ${fmtVnd(lifeSummary.today_spent)}` +
+            (lifeSummary.monthly_budget > 0 ? `, ngân sách: ${fmtVnd(lifeSummary.monthly_budget)}` : ""),
+        );
       }
       if (expHits.length) parts.push("Các khoản chi liên quan:\n" + expHits.map((h) => `- ${h.text}`).join("\n"));
       if (parts.length) {
         sections.push(
-          "SỔ CHI TIÊU & VÍ TIỀN THỰC TẾ CỦA NGƯỜI DÙNG (chỉ dùng khi người dùng hỏi về tiền bạc/chi tiêu; luôn nêu đúng số liệu này, không nói 'không biết'; nếu đang 0đ có thể nhắc dùng /wallet hoặc /transfer để cập nhật)\n" +
+          "SỔ CHI TIÊU & VÍ (chỉ khi câu chuyện đang về tiền; nêu đúng số liệu, không bịa; nếu 0đ có thể nhắc cập nhật trên web)\n" +
             parts.join("\n"),
         );
       }
     }
   }
-  // Llama copies the shape of its own past replies; a short nudge on the newest message keeps the voice & pronouns locked.
+
+  // Soft voice lock + intent hint on the newest user turn (avoid a heavy mandatory block).
   const lastMsg = history[history.length - 1];
   if (persona && lastMsg?.role === "user" && !lastMsg.content.startsWith("/ooc")) {
-    lastMsg.content += `\n\n(Nhắc bắt buộc: trả lời trong vai ${persona.name} - người yêu của ${FIXED_USER_NAME}; LUÔN xưng "${persona.pronouns.me}", gọi "${persona.pronouns.you}" hoặc "${persona.pronouns.you} ${FIXED_USER_NAME}"; TUYỆT ĐỐI KHÔNG dùng "tớ", "cậu", "mình", "bạn"; hợp cảm xúc của tin này; đừng mở đầu bằng "À" hay lặp lại câu hỏi.)`;
+    lastMsg.content +=
+      `\n\n(Giọng: trong vai ${persona.name}, xưng "${persona.pronouns.me}", gọi "${persona.pronouns.you}"/` +
+      `"${persona.pronouns.you} ${FIXED_USER_NAME}"; không dùng "tớ"/"cậu"/"mình"/"bạn".` +
+      (intentHint ? ` ${intentHint}` : " Trả lời đúng ý tin này.") +
+      `)`;
   } else if (lastMsg?.role === "user") {
-    lastMsg.content += `\n\n(Nhắc: trả lời ấm áp, xưng "${REZE.pronouns.me}", gọi "${REZE.pronouns.you}", không dùng "tớ"/"cậu".)`;
+    lastMsg.content +=
+      `\n\n(Giọng ấm áp, xưng "${REZE.pronouns.me}", gọi "${REZE.pronouns.you}".` +
+      (intentHint ? ` ${intentHint}` : "") +
+      `)`;
   }
   const summary = getS(c, "chat_summary").trim();
   if (summary) sections.push("TÓM TẮT CÁC CUỘC TRÒ CHUYỆN TRƯỚC\n" + normalizeLegacyAssistantPronouns(summary));
@@ -195,11 +225,10 @@ export async function aiCommandReply(
     const sys =
       systemPrompt(c) +
       "\n\nNHIỆM VỤ HIỆN TẠI\n" +
-      "- Một thao tác từ lệnh người dùng (hoặc lịch nhắc việc) vừa được thực hiện.\n" +
-      "- Hãy phản hồi lại người dùng thật tự nhiên, ngắn gọn, đúng tính cách Reze (người yêu của Tín); LUÔN xưng \"em\", gọi \"anh\" (tuyệt đối không dùng \"tớ\", \"cậu\", \"mình\", \"bạn\").\n" +
-      "- BẮT BUỘC giữ chính xác mọi thông tin thực tế được cung cấp (số #id, tên việc/ghi chú, ngày giờ, các mục trong danh sách, cú pháp lệnh nếu có); tuyệt đối không bịa thêm hay làm sai dữ liệu.\n" +
-      "- KHÔNG dùng emoji hay icon (biểu tượng hình).\n" +
-      "- Không nói kiểu máy móc hay nhắc tới 'hệ thống'.";
+      "- Một sự kiện vừa xảy ra (nhắc việc/đăng nhập/lưu tệp...). Hãy phản hồi tự nhiên, ngắn gọn đúng giọng Reze.\n" +
+      "- LUÔN xưng \"em\", gọi \"anh\" (không dùng \"tớ\", \"cậu\", \"mình\", \"bạn\").\n" +
+      "- Giữ chính xác mọi thông tin thực tế được cung cấp; không bịa thêm.\n" +
+      "- Không dùng emoji/icon; không nói kiểu máy móc hay nhắc 'hệ thống'.";
     const out = (await c.env.AI.run(model as any, {
       messages: [
         { role: "system", content: sys },

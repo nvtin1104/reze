@@ -113,7 +113,7 @@ export async function handleExpenseInput(
   if (!text.trim()) {
     const today = await listExpenses(c, { date: loc.date, limit: 20 });
     if (!today.length) {
-      await sayLife(c, owner, "Người dùng xem chi tiêu hôm nay nhưng chưa có khoản nào.", "Hôm nay chưa có khoản chi nào. Dùng: /spend phở 45k, gửi xe 5k");
+      await sayLife(c, owner, "Người dùng xem chi tiêu hôm nay nhưng chưa có khoản nào.", "Hôm nay chưa có khoản chi nào.");
       return;
     }
     const sum = today.reduce((s, e) => s + e.amount, 0);
@@ -142,7 +142,7 @@ export async function handleExpenseInput(
   const parsed = await runJson<{ items?: ParsedExpenseItem[]; need_clarify?: string }>(c, sys, text.slice(0, 1500), 500);
   const rawItems = (parsed?.items ?? []).filter((it) => it.description && Number(it.amount) > 0);
   if (!rawItems.length) {
-    const clarify = parsed?.need_clarify || "Mình chưa thấy rõ số tiền hoặc món cần ghi. Ví dụ: /spend momo: phở bò 45k, gửi xe 5k";
+    const clarify = parsed?.need_clarify || "Mình chưa thấy rõ số tiền hoặc món cần ghi.";
     await sayLife(c, owner, `Không trích được khoản chi từ "${text}". Hỏi lại ngắn gọn 1 câu để người dùng bổ sung số tiền hoặc món.`, clarify);
     return;
   }
@@ -198,7 +198,7 @@ export async function handleExpenseInput(
 /** Handle /nap command (deposit, income, withdraw, transfer between wallets). */
 export async function handleTransferInput(c: Ctx, owner: string, text: string): Promise<void> {
   if (!text.trim()) {
-    await sayLife(c, owner, "Người dùng gõ /transfer nhưng chưa nhập nội dung. Nhắc ngắn gọn cách dùng: /transfer nạp momo 200k từ ck, hoặc /transfer nhận lương 8tr vào ck.", "Dùng: /transfer nạp momo 200k từ ck | /transfer nhận lương 8tr vào ck | /transfer rút 500k");
+    await sayLife(c, owner, "Người dùng muốn chuyển tiền nhưng chưa nhập nội dung.", "Chưa rõ nội dung chuyển/nạp/rút.");
     return;
   }
   const loc = localNowParts(c);
@@ -355,41 +355,4 @@ export async function handleLifeCallback(
   }
   void owner;
   return "OK";
-}
-
-/** Fast regex gate (accent-tolerant, no ASCII-only \b on Vietnamese letters) so casual chat stays fast. */
-const MONEY_RE = /\d+(?:[.,]\d+)?\s*(?:k|nghìn|nghin|ngàn|ngan|cành|canh|tr|triệu|trieu|củ|cu|đ|vnd)(?=$|[\s.,!?;:)])/i;
-const LIFE_HINT_RE = /(chi tiêu|chi tieu|ghi chi|vừa mua|vua mua|đổ xăng|do xang|gửi xe|gui xe|đi chợ|di cho|tiền nhà|tien nha|tiền điện|tien dien|tiền nước|tien nuoc|momo|zalopay|vts|ví trả sau|vi tra sau|tiền mặt|tien mat|chuyển khoản|chuyen khoan|số dư|so du|còn bao nhiêu|con bao nhieu|bao nhiêu tiền|bao nhieu tien|nạp |nap |rút |rut |nhận lương|nhan luong|trả nợ|tra no|thống kê|thong ke|báo cáo tháng|ngân sách|ngan sach|như cũ|nhu cu|giống hôm trước|như mọi khi)/i;
-
-/**
- * Optionally intercept natural-language finance/wallet messages in normal Telegram chat.
- * Returns true if handled, false to fall through to normal AI conversation.
- */
-export async function tryHandleNaturalLife(
-  c: Ctx,
-  owner: string,
-  text: string,
-  opts?: { fileId?: number | null; fromPhoto?: boolean },
-): Promise<boolean> {
-  if (getS(c, "life_enabled") !== "1" || getS(c, "ai_enabled") !== "1") return false;
-  const t = text.trim();
-  if (!t || t.startsWith("/ooc")) return false;
-  if (!MONEY_RE.test(t) && !LIFE_HINT_RE.test(t)) return false;
-
-  const sys =
-    `Phân loại ý định của tin nhắn tiếng Việt sau thành đúng 1 loại (chấp nhận viết tắt, thiếu dấu như "tien", "vi", "ck"):\n` +
-    `- "expense": người dùng báo vừa chi tiền/mua đồ/ăn uống có số tiền (hoặc nói "như cũ" để ghi lại khoản quen)\n` +
-    `- "transfer": nạp ví, rút tiền, chuyển tiền giữa các ví, nhận lương, trả nợ VTS\n` +
-    `- "wallet": hỏi còn bao nhiêu tiền, hỏi số dư ví/tài khoản, hoặc báo số dư thực tế của ví\n` +
-    `- "stats": hỏi thống kê chi tiêu tháng/hôm nay, ngân sách\n` +
-    `- "chat": trò chuyện bình thường, không yêu cầu ghi hay tra sổ chi tiêu\n` +
-    `Chỉ trả JSON: {"intent":"chat"}`;
-
-  const cls = await runJson<{ intent?: string }>(c, sys, t.slice(0, 600), 40);
-  const intent = cls?.intent ?? "chat";
-  if (intent === "expense") { await handleExpenseInput(c, owner, t, opts); return true; }
-  if (intent === "transfer") { await handleTransferInput(c, owner, t); return true; }
-  if (intent === "wallet") { await handleWalletInput(c, owner, t); return true; }
-  if (intent === "stats") { await handleStatsInput(c, owner, t); return true; }
-  return false;
 }

@@ -504,7 +504,7 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
               : "Chưa có ghi chú nào"}
           </div>
           {view === "active" && !q && !colorFilter && (
-            <div class="muted">Bấm vào ô “Ghi chú…” ở trên hoặc gõ <code>/note</code> trong Telegram.</div>
+            <div class="muted">Bấm vào ô “Ghi chú…” ở trên để thêm mới.</div>
           )}
         </div>
       ) : (

@@ -57,16 +57,15 @@ export const DEFAULTS: Record<string, string> = {
   user_interests: "",
   user_about: "",
   memory_auto: "1", // extract lasting facts about the user from chat
-  ai_history: "12", // past messages sent with each reply
+  ai_history: "16", // past messages sent with each reply
   timezone: "7", // UTC offset in hours
-  max_tokens: "500",
+  max_tokens: "550",
   auto_transcribe: "1", // voice messages -> text with the audio model
-  auto_vision: "0", // photos sent with /note get described by the vision model
-  ai_router: "1", // pre-analyze normal messages with the main AI model to create todos/notes
+  auto_vision: "0", // describe attached photos when chatting
   rag_enabled: "1",
-  rag_top_k: "3",
+  rag_top_k: "4",
   rag_chunk_size: "500",
-  rag_min_score: "0.45",
+  rag_min_score: "0.40",
   life_enabled: "1",
   life_default_wallet: "Tiền mặt",
   life_low_balance_warning: "50000",

@@ -102,7 +102,7 @@ export function Chat({ active = true }: { active?: boolean }) {
           <div class="empty" style="margin:auto">
             <Icon name="chat" size={40} />
             <div><b>Bắt đầu trò chuyện nào</b></div>
-            <div class="muted">Hỏi AI bất cứ điều gì, hoặc gõ <code>/note</code>, <code>/todo</code> trong Telegram.</div>
+            <div class="muted">Hỏi AI bất cứ điều gì — cứ nhắn bình thường.</div>
           </div>
         )}
         {msgs.map((m, i) => {

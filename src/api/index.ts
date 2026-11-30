@@ -10,7 +10,6 @@ import {
   botToken, Ctx, DEFAULTS, delS, getS, hasAdmin, ownerId, setS, setupDone, setupMode, SETTING_KEYS, tzOffset,
 } from "../config";
 import { MsgRow, saveMsg } from "../messages";
-import { tryHandleNaturalNoteOrTodo } from "../natural";
 import { createNote, deleteNote, getNote, listNotes, NoteView, purgeNote, restoreNote, updateNote } from "../notes";
 import { avatar, profiles } from "../profile";
 import { tg } from "../telegram";
@@ -112,29 +111,20 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
         try {
           await sendEv("user", { message: userMsg });
           if (aiEnabled) {
-            const nat = await tryHandleNaturalNoteOrTodo(c, text, fileId ? [fileId] : [], { allowSlash: true }).catch((e) => {
-              console.error("web natural action", e);
-              return null;
-            });
-            if (nat?.kind === "reply") {
-              await sendEv("delta", { t: nat.text });
-              await sendEv("ai", { message: await saveMsg(c, owner, "out", "ai", nat.text) });
-            } else {
-              let partial = "";
-              try {
-                const full = await aiStream(c, async (t) => { partial += t; await sendEv("delta", { t }); });
-                if (full) {
-                  await sendEv("ai", { message: await saveMsg(c, owner, "out", "ai", full) });
-                  c.bg?.(afterReply(c));
-                }
-              } catch (e) {
-                console.error("web ai stream", e);
-                const keep = partial.trim();
-                const m = keep
-                  ? await saveMsg(c, owner, "out", "ai", keep)
-                  : await saveMsg(c, owner, "out", "system", aiErrorText(e));
-                await sendEv("ai", { message: m });
+            let partial = "";
+            try {
+              const full = await aiStream(c, async (t) => { partial += t; await sendEv("delta", { t }); });
+              if (full) {
+                await sendEv("ai", { message: await saveMsg(c, owner, "out", "ai", full) });
+                c.bg?.(afterReply(c));
               }
+            } catch (e) {
+              console.error("web ai stream", e);
+              const keep = partial.trim();
+              const m = keep
+                ? await saveMsg(c, owner, "out", "ai", keep)
+                : await saveMsg(c, owner, "out", "system", aiErrorText(e));
+              await sendEv("ai", { message: m });
             }
           }
           await sendEv("done", { ok: true });
@@ -152,15 +142,10 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
     const created: MsgRow[] = [userMsg];
     if (aiEnabled) {
       try {
-        const nat = await tryHandleNaturalNoteOrTodo(c, text, fileId ? [fileId] : [], { allowSlash: true });
-        if (nat?.kind === "reply") {
-          created.push(await saveMsg(c, owner, "out", "ai", nat.text));
-        } else {
-          const reply = await aiReply(c);
-          if (reply) {
-            created.push(await saveMsg(c, owner, "out", "ai", reply));
-            c.bg?.(afterReply(c));
-          }
+        const reply = await aiReply(c);
+        if (reply) {
+          created.push(await saveMsg(c, owner, "out", "ai", reply));
+          c.bg?.(afterReply(c));
         }
       } catch (e) {
         console.error("web ai reply", e);

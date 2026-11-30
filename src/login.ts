@@ -101,7 +101,7 @@ export async function handleLoginCallback(c: Ctx, act: string, id: string, msg?:
   } else if (act === "a") {
     await c.env.DB.prepare("UPDATE login_requests SET status='approved' WHERE id=? AND status='pending'").bind(id).run();
     toast = "Đã xác nhận";
-    line = `Đã cho phép đăng nhập · ${deviceLabel(r.ua)} · ${r.ip || "?"}\nKhông phải bạn? Gửi /logout để đăng xuất mọi phiên web.`;
+    line = `Đã cho phép đăng nhập · ${deviceLabel(r.ua)} · ${r.ip || "?"}\nKhông phải bạn? Đăng xuất trên web ngay.`;
   } else {
     await c.env.DB.prepare("UPDATE login_requests SET status='denied' WHERE id=? AND status='pending'").bind(id).run();
     toast = "Đã từ chối";

@@ -510,7 +510,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
               : "Không có lời nhắc nào"}
           </div>
           {!isSpecial && !q && !colorFilter && (
-            <div class="muted">Thêm lời nhắc ở trên hoặc gõ <code>/todo Gọi khách mai 9h</code> trong Telegram.</div>
+            <div class="muted">Thêm lời nhắc ở ô phía trên.</div>
           )}
         </div>
       ) : (

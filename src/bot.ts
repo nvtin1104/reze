@@ -3,11 +3,9 @@ import { aiCommandReply, aiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
 import { describeImage } from "./ai/vision";
-import { handleCallback, handleCommand, HELP, parseCommand } from "./commands";
+import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
-import { tryHandleNaturalLife } from "./life/ai";
 import { saveMsg } from "./messages";
-import { tryHandleNaturalNoteOrTodo } from "./natural";
 import { downloadTg, ingestFile, Ingested, pickFile, sendTgText, TgMsg } from "./telegram";
 import { now } from "./utils";
 
@@ -42,7 +40,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   if (!owner && !setupDone(c) && hasAdmin(c) && m0?.chat.type === "private" && m0.from && /^\/start\b/.test(m0.text ?? "")) {
     await setS(c, "owner_chat_id", String(m0.chat.id));
     owner = String(m0.chat.id);
-    await sendTgText(c, owner, "Đã liên kết bot với tài khoản của bạn.\n\n" + HELP, "system");
+    await sendTgText(c, owner, "Đã liên kết bot với tài khoản của bạn. Cứ nhắn bình thường là được.", "system");
     return;
   }
   if (!owner) return;
@@ -65,14 +63,11 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   const prune = c.env.DB.prepare("DELETE FROM processed_updates WHERE update_id < ?").bind(upd.update_id - 10000).run().catch(() => {});
   if (c.bg) c.bg(prune); else await prune;
 
-  // Attachment on this message, or on the message it replies to (for /note /todo)
   const own = pickFile(m);
   const got = await ingestFile(c, own, owner);
   // The file on this message could not be stored (owner already told why): don't act on its caption alone.
   if (got === false) return;
   const ingested = got;
-  const rep = !own && m.reply_to_message ? await ingestFile(c, pickFile(m.reply_to_message), owner) : null;
-  const replied = rep || null;
   const fileRow = ingested?.id ?? null;
 
   let text = (m.text ?? m.caption ?? "").trim();
@@ -104,34 +99,20 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     }
   }
 
-  if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
-
-  const fileIds = [ingested?.id, replied?.id].filter((x): x is number => !!x);
-
-  if (cmd) {
-    const img = ingested?.mime.startsWith("image/") ? ingested : replied?.mime.startsWith("image/") ? replied : null;
-    const handled = await handleCommand(c, owner, cmd.cmd, cmd.args, {
-      fileIds,
-      transcript,
-      replyText: m.reply_to_message?.text ?? m.reply_to_message?.caption,
-      describe:
-        img && getS(c, "auto_vision") === "1"
-          ? async () => {
-              const buf = await imageForVision(c, img);
-              return buf ? describeImage(c, buf) : "";
-            }
-          : undefined,
-    });
-    if (handled) return;
+  // Keep only /start (owner welcome + web login). Everything else is normal chat.
+  if (cmd?.cmd === "start") {
+    await handleCommand(c, owner, cmd.cmd, cmd.args);
+    return;
   }
-  if (cmd && !text.replace(/^\/\w+(@\w+)?/, "").trim()) return; // unknown bare command: ignore
+
+  if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
 
   // A file with no text gets no AI reply, so confirm it was saved instead of staying silent.
   if (!text && ingested) {
-    const fallback = `Đã lưu tệp "${ingested.name}".\nReply tin đó bằng /note hoặc /todo để đính kèm.`;
+    const fallback = `Đã lưu tệp "${ingested.name}".`;
     const reply = await aiCommandReply(
       c,
-      `Người dùng vừa gửi một tệp tin tên "${ingested.name}" mà không kèm lời nhắn. Tệp đã được lưu. Hãy báo ngắn gọn, tự nhiên và nhắc họ có thể reply tin nhắn đó bằng /note hoặc /todo nếu muốn đính kèm.`,
+      `Người dùng vừa gửi một tệp tin tên "${ingested.name}" mà không kèm lời nhắn. Tệp đã được lưu. Hãy báo ngắn gọn, tự nhiên.`,
       fallback,
     );
     await sendTgText(c, owner, reply, reply === fallback ? "system" : "ai");
@@ -140,13 +121,6 @@ export async function handleUpdate(c: Ctx, upd: Update) {
 
   if (text && getS(c, "ai_enabled") === "1") {
     try {
-      const fromPhoto = Boolean(ingested?.mime.startsWith("image/"));
-      if (await tryHandleNaturalLife(c, owner, text, { fileId: ingested?.id ?? null, fromPhoto })) return;
-      const nat = await tryHandleNaturalNoteOrTodo(c, text, fileIds);
-      if (nat?.kind === "reply") {
-        await sendTgText(c, owner, nat.text, "ai");
-        return;
-      }
       const reply = await aiReply(c);
       if (reply) {
         await sendTgText(c, owner, reply, "ai");

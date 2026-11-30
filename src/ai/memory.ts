@@ -14,7 +14,8 @@ const RECALL_ALL = 25;
 const memVecCache = new Map<number, Float32Array>();
 
 /** Messages that are bot commands, not conversation (kept out of AI history and memory). */
-export const COMMAND_RE = /^\/(start|help|note|todo|checknote|checktodo|copy|coppy|clip|remember|memory|forget|spend|expense|wallet|transfer|topup|stats|chi|vi|nap|thongke)\b/i;
+/** Legacy slash traffic kept out of AI history/memory (commands themselves are no longer handled). */
+export const COMMAND_RE = /^\/(start|help|note|todo|checknote|checktodo|copy|coppy|clip|remember|memory|forget|spend|expense|wallet|transfer|topup|stats|chi|vi|nap|thongke|logout)\b/i;
 
 export async function listMemories(c: Ctx): Promise<Memory[]> {
   const { results } = await c.env.DB.prepare("SELECT id,text,src,ts FROM memories ORDER BY ts DESC").all<Memory>();
@@ -75,7 +76,7 @@ export async function recallMemories(c: Ctx, q: Float32Array | null): Promise<st
     }
   }
   const withVec = results.filter((r) => memVecCache.has(r.id)).map((r) => ({ ...r, vec: memVecCache.get(r.id)! }));
-  const hits = topK(withVec, q, 10, 0.3);
+  const hits = topK(withVec, q, 12, 0.28);
   const ids = new Set(hits.map((h) => h.id));
   const pinned = results.filter((r) => r.src === "manual" && !ids.has(r.id)).slice(0, 3);
   return [...pinned.map((p) => p.text), ...hits.map((h) => h.text)];
@@ -144,7 +145,7 @@ export async function updateSummary(c: Ctx) {
     c,
     modelFor(c, "chat"),
     "Tóm tắt hội thoại để trợ lý nhớ ngữ cảnh lâu dài. Gộp bản tóm tắt cũ với đoạn hội thoại mới thành MỘT đoạn tiếng Việt " +
-      "tối đa 150 từ: chủ đề đã bàn, việc người dùng đang làm/lo lắng, lời hứa hay kế hoạch, cảm xúc chung. Không bịa, không chào hỏi.",
+      "tối đa 160 từ: chủ đề đang theo đuổi, ý đồ gần nhất của người dùng, việc đang làm/lo lắng, lời hứa/kế hoạch, cảm xúc chung. Không bịa, không chào hỏi.",
     (old ? `Tóm tắt cũ:\n${old}\n\n` : "") + `Hội thoại mới:\n${convo}`,
     300,
   );

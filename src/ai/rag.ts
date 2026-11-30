@@ -62,7 +62,13 @@ const EMBED_BATCH = 32;
 
 /** Embed one search query (shared by notes, lore and memories so it is embedded once per reply). */
 export async function embedQuery(c: Ctx, query: string): Promise<Float32Array | null> {
-  const [q] = await embed(c, [query.slice(0, 500)]);
+  // Prefer the "Tin mới:" tail when the chat layer expanded a short follow-up with context.
+  const m = query.match(/Tin mới:\s*([\s\S]+)$/i);
+  const focused = (m?.[1] ?? query).trim();
+  const forEmbed = focused.length >= 8 && focused.length < query.length
+    ? `${focused}\n${query}`.slice(0, 500)
+    : query.slice(0, 500);
+  const [q] = await embed(c, [forEmbed]);
   return q ?? null;
 }
 
@@ -208,8 +214,8 @@ export async function reindexAll(c: Ctx): Promise<number> {
 const words = (s: string) => new Set(s.toLowerCase().normalize("NFC").match(/[\p{L}\p{N}]{2,}/gu) ?? []);
 
 export async function searchNotes(c: Ctx, query: string, qvec?: Float32Array | null): Promise<{ note_id: number; title: string; text: string; score: number }[]> {
-  const k = Math.max(1, Number(getS(c, "rag_top_k")) || 3);
-  const min = Number(getS(c, "rag_min_score")) || 0.45;
+  const k = Math.max(1, Number(getS(c, "rag_top_k")) || 4);
+  const min = Number(getS(c, "rag_min_score")) || 0.4;
   const { results } = await c.env.DB.prepare(
     "SELECT r.id,r.note_id,r.text,n.title FROM rag_chunks r JOIN notes n ON n.id=r.note_id WHERE n.deleted_ms IS NULL ORDER BY r.id DESC LIMIT 5000",
   ).all<{ id: number; note_id: number; text: string; title: string }>();
@@ -217,19 +223,33 @@ export async function searchNotes(c: Ctx, query: string, qvec?: Float32Array | n
   const q = qvec ?? (await embedQuery(c, query));
   if (!q) return [];
   const vecs = await vectorsFor(c, "rag_chunks", results.map((r) => r.id));
-  // Hybrid score: meaning (embedding) plus a small bonus for exact words (names, codes, numbers).
-  const qw = words(query);
+  // Keyword side prefers the newest user line when the query was context-expanded.
+  const tinMoi = query.match(/Tin mới:\s*([\s\S]+)$/i)?.[1]?.trim();
+  const qw = words([tinMoi, query].filter(Boolean).join(" "));
   const scored = results.map((r) => {
     const v = vecs.get(r.id);
     const sem = v ? cos(q, v) : 0;
+    const titleW = words(r.title);
+    const bodyW = words(r.text);
     let hit = 0;
-    if (qw.size) { const tw = words(r.title + " " + r.text); for (const w of qw) if (tw.has(w)) hit++; }
-    return { ...r, sem, score: sem + 0.1 * (qw.size ? hit / qw.size : 0) };
+    let titleHit = 0;
+    if (qw.size) {
+      for (const w of qw) {
+        if (titleW.has(w)) { hit++; titleHit++; }
+        else if (bodyW.has(w)) hit++;
+      }
+    }
+    const kw = qw.size ? hit / qw.size : 0;
+    const titleBoost = qw.size ? 0.08 * (titleHit / qw.size) : 0;
+    return { ...r, sem, score: sem + 0.14 * kw + titleBoost };
   });
-  // At most 2 chunks per note so one long note cannot crowd out the rest.
+  // Soft floor: keep near-misses when keyword overlap is strong (names, codes).
+  const floor = Math.max(0.28, min - 0.08);
   const perNote = new Map<number, number>();
   const out: { note_id: number; title: string; text: string; score: number }[] = [];
-  for (const r of scored.filter((r) => r.sem >= min).sort((a, b) => b.score - a.score)) {
+  for (const r of scored
+    .filter((r) => r.sem >= min || (r.sem >= floor && r.score >= min))
+    .sort((a, b) => b.score - a.score)) {
     const used = perNote.get(r.note_id) ?? 0;
     if (used >= 2) continue;
     perNote.set(r.note_id, used + 1);

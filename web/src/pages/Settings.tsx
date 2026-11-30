@@ -18,7 +18,7 @@ const PANES: Record<string, { title: string; fields: Field[] }> = {
       { key: "model_chat", label: "Chat / trả lời", hint: "Chữ", presets: ["@cf/meta/llama-3.1-8b-instruct-fp8-fast", "@cf/meta/llama-3.2-3b-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"] },
       { key: "model_vision", label: "Hiểu ảnh", hint: "Chỉ chạy khi cần (tốn hơn)", presets: ["@cf/meta/llama-3.2-11b-vision-instruct"] },
       { key: "model_audio", label: "Âm thanh → chữ", presets: ["@cf/openai/whisper-large-v3-turbo", "@cf/openai/whisper"] },
-      { key: "model_parse", label: "Tách việc/giờ (lệnh /todo)", hint: "Dùng model nhỏ", presets: ["@cf/meta/llama-3.2-3b-instruct", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"] },
+      { key: "model_parse", label: "Tách việc/giờ (web)", hint: "Dùng model nhỏ", presets: ["@cf/meta/llama-3.2-3b-instruct", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"] },
       { key: "model_embed", label: "Embedding (RAG)", presets: ["@cf/baai/bge-m3", "@cf/baai/bge-base-en-v1.5"] },
     ],
   },
@@ -58,10 +58,9 @@ function QuickSwitches({ reloadKey }: { reloadKey: number }) {
 
   const items: [string, string, string][] = [
     ["ai_enabled", "Bật trợ lý AI", "Tự động trả lời tin nhắn trên Web và Telegram"],
-    ["ai_router", "AI tự phân tích ý định (Nhắc việc & Ghi chú)", "Dùng model chính đọc hiểu tin nhắn thường để tự tạo lời nhắc/ghi chú vào hệ thống"],
     ["rag_enabled", "Trí nhớ ghi chú (RAG Vector)", "AI tham khảo các ghi chú cá nhân khi trả lời"],
     ["auto_transcribe", "Tự chuyển Voice thành chữ", "Tự động gỡ băng tin nhắn thoại gửi tới bot"],
-    ["auto_vision", "Tự mô tả ảnh đính kèm (/note)", "Tự phân tích nội dung ảnh khi lưu ghi chú"],
+    ["auto_vision", "Tự mô tả ảnh đính kèm", "Tự phân tích nội dung ảnh khi chat kèm ảnh"],
   ];
 
   return (
@@ -149,7 +148,7 @@ function Memories() {
   return (
     <div class="card">
       <h3 style="margin-bottom:4px">Trí nhớ của AI</h3>
-      <p class="muted">AI tự rút ra từ trò chuyện (tắt ở tab Cá nhân) hoặc bạn thêm tay (gắn nhãn Ghim, luôn được nhắc tới). Telegram: /remember, /memory, /forget.</p>
+      <p class="muted">AI tự rút ra từ trò chuyện (tắt ở tab Cá nhân) hoặc bạn thêm tay (gắn nhãn Ghim, luôn được nhắc tới).</p>
       <div class="row">
         <input type="text" placeholder="vd: Tôi dị ứng hải sản" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
         <button class="primary" disabled={!text.trim()} onClick={() => run(async () => { await api("/api/memories", { method: "POST", json: { text } }); setText(""); })}>Thêm</button>
