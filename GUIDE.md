@@ -82,6 +82,7 @@ Lần đầu:
 pnpm wrangler login
 pnpm wrangler d1 create reze-bot            # dán database_id in ra vào wrangler.toml
 pnpm wrangler r2 bucket create reze-bot-files
+pnpm exec wrangler vectorize create reze-rag --dimensions=1024 --metric=cosine
 pnpm db:remote
 pnpm wrangler secret put OWNER_CHAT_ID
 pnpm wrangler secret put ADMIN_TOKEN

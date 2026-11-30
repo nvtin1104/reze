@@ -1,11 +1,12 @@
 import { Ctx, getS, setS, tzOffset } from "../config";
-import { sendTgText } from "../telegram";
+import { sendTgAudio, sendTgText, tg } from "../telegram";
 import { now } from "../utils";
 import { fmtLocalFull } from "../timeutil";
 import { getLifeSummary } from "../life/stats";
 import { fmtVnd } from "../life/types";
 import { calcNetBalance, formatWalletLine } from "../life/wallets";
 import { detectChatIntent } from "./intent";
+import { synthesize } from "./audio";
 import { isQuotaError, modelFor, QUOTA_MSG } from "./models";
 import { COMMAND_RE, historySize, recallMemories } from "./memory";
 import { personaFor } from "./personas";
@@ -207,6 +208,35 @@ export async function aiReply(c: Ctx, extraSystem?: string): Promise<string> {
   const { model, messages } = await buildAiPayload(c, extraSystem);
   const out = (await c.env.AI.run(model as any, { messages, max_tokens: maxTokens(c) } as any)) as { response?: string };
   return stripIcons((out.response ?? "").trim());
+}
+
+/**
+ * Deliver an AI reply on Telegram: optional Grok TTS voice (Vietnamese) + text.
+ * Falls back to plain text if TTS fails.
+ */
+export async function deliverAiReply(c: Ctx, chat: string, reply: string): Promise<void> {
+  if (getS(c, "reply_as_voice") === "1") {
+    try {
+      const tts = await synthesize(c, reply);
+      const alsoText = getS(c, "tts_also_text") !== "0";
+      const name = getS(c, "bot_name") || "Reze";
+      await sendTgAudio(c, chat, tts.bytes, {
+        mime: tts.mime,
+        title: name,
+        performer: name,
+        caption: alsoText ? reply.slice(0, 1024) : undefined,
+        historyText: reply,
+        src: "ai",
+      });
+      if (alsoText && reply.length > 1024) {
+        await tg(c, "sendMessage", undefined, { chat_id: chat, text: reply.slice(0, 4000) });
+      }
+      return;
+    } catch (e) {
+      console.error("tts reply", e);
+    }
+  }
+  await sendTgText(c, chat, reply, "ai");
 }
 
 /**

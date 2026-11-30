@@ -2,7 +2,7 @@ import { api } from "./api";
 import { setupApi, setupPublic } from "./api/setup";
 import { authed } from "./auth";
 import { handleUpdate } from "./bot";
-import { Env, loadCtx, webhookSecret } from "./config";
+import { Env, loadCtx, setS, webhookSecret } from "./config";
 import { authApi } from "./login";
 import { runReminders } from "./reminders";
 import { json, safeEq } from "./utils";
@@ -49,8 +49,15 @@ export default {
     return new Response("not found", { status: 404 });
   },
 
-  // Cron trigger (every minute): fire due todo reminders.
+  // Cron trigger (every minute): heartbeat + due todo reminders.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(loadCtx(env).then(runReminders).catch((e) => console.error("cron", e)));
+    ctx.waitUntil(
+      loadCtx(env)
+        .then(async (c) => {
+          if (c.dbOk) await setS(c, "cron_last_ms", String(Date.now())).catch((e) => console.error("cron heartbeat", e));
+          await runReminders(c);
+        })
+        .catch((e) => console.error("cron", e)),
+    );
   },
 } satisfies ExportedHandler<Env>;

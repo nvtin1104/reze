@@ -2,6 +2,7 @@ import { Ctx, getS, setS } from "../config";
 import { now } from "../utils";
 import { modelFor } from "./models";
 import { cos, decodeVec, embed, encodeVec, topK } from "./rag";
+import { deleteVectors, hasVectorize, queryVectors, upsertVectors, vecId } from "./vectorize";
 
 // Long-term memory: short facts about the user, embedded so the relevant ones are recalled per message.
 
@@ -25,6 +26,7 @@ export async function listMemories(c: Ctx): Promise<Memory[]> {
 export async function deleteMemory(c: Ctx, id: number): Promise<boolean> {
   const r = await c.env.DB.prepare("DELETE FROM memories WHERE id=?").bind(id).run();
   memVecCache.delete(id);
+  await deleteVectors(c, [vecId("memory", String(id), 0)]).catch(() => {});
   return Boolean(r.meta.changes);
 }
 
@@ -44,12 +46,22 @@ export async function addMemories(c: Ctx, facts: string[], src: "auto" | "manual
       await c.env.DB.prepare("UPDATE memories SET text=?,vec=?,ts=?,src=CASE WHEN src='manual' THEN 'manual' ELSE ? END WHERE id=?")
         .bind(clean[i], encodeVec(vecs[i]), ts, src, dup.id).run();
       out.push({ id: dup.id, text: clean[i], src, ts });
+      await upsertVectors(c, [{
+        id: vecId("memory", String(dup.id), 0),
+        values: vecs[i],
+        metadata: { kind: "memory", ref: String(dup.id), text: clean[i], chunk: 0 },
+      }]).catch(() => {});
     } else {
       const r = await c.env.DB.prepare("INSERT INTO memories(text,vec,src,ts) VALUES(?,?,?,?)")
         .bind(clean[i], encodeVec(vecs[i]), src, ts).run();
       const id = r.meta.last_row_id as number;
       oldVecs.push({ id, v: vecs[i] });
       out.push({ id, text: clean[i], src, ts });
+      await upsertVectors(c, [{
+        id: vecId("memory", String(id), 0),
+        values: vecs[i],
+        metadata: { kind: "memory", ref: String(id), text: clean[i], chunk: 0 },
+      }]).catch(() => {});
     }
   }
   await c.env.DB.prepare(
@@ -65,6 +77,17 @@ export async function recallMemories(c: Ctx, q: Float32Array | null): Promise<st
   if (!results.length) return [];
   // A few short facts are cheap and similarity is noisy for them: send them all without touching the heavy `vec` column.
   if (results.length <= RECALL_ALL || !q) return results.slice(0, RECALL_ALL).map((r) => r.text);
+
+  if (hasVectorize(c)) {
+    const hits = await queryVectors(c, q, { topK: 12, kind: "memory" });
+    const texts = hits.filter((h) => h.score >= 0.28).map((h) => h.metadata.text).filter(Boolean);
+    if (texts.length) {
+      const ids = new Set(hits.map((h) => Number(h.metadata.ref)));
+      const pinned = results.filter((r) => r.src === "manual" && !ids.has(r.id)).slice(0, 3);
+      return [...pinned.map((p) => p.text), ...texts];
+    }
+  }
+
   const missing = results.map((r) => r.id).filter((id) => !memVecCache.has(id));
   for (let i = 0; i < missing.length; i += 90) {
     const part = missing.slice(i, i + 90);

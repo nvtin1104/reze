@@ -1,4 +1,5 @@
-import { aiErrorText } from "../ai/models";
+import { synthesize } from "../ai/audio";
+import { aiErrorText, MODEL_PRESETS } from "../ai/models";
 import { aiReply, aiStream, testReply, Turn } from "../ai/chat";
 import { addMemories, afterReply, clearSummary, deleteMemory, listMemories } from "../ai/memory";
 import { aiProcessNote, NoteAiAction } from "../ai/parse";
@@ -12,9 +13,9 @@ import {
 import { MsgRow, saveMsg } from "../messages";
 import { createNote, deleteNote, getNote, listNotes, NoteView, purgeNote, restoreNote, updateNote } from "../notes";
 import { avatar, profiles } from "../profile";
-import { tg } from "../telegram";
+import { sendTgAudio, tg } from "../telegram";
 import { createTodo, deleteTodo, getTodo, listTodos, purgeTodo, restoreTodo, TodoFilter, updateTodo } from "../todos";
-import { guessMime, json, now, safeDecode, safeName } from "../utils";
+import { guessMime, json, now, safeDecode, safeName, toBase64 } from "../utils";
 import { lifeApi } from "./life";
 import { syncApi } from "./sync";
 
@@ -444,6 +445,44 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
   }
   if (p === "/api/rag/reindex" && method === "POST") {
     return json({ ok: true, notes: await reindexAll(c) });
+  }
+
+  // Preview / train Reze TTS with arbitrary Vietnamese (or other) text; optionally push to Telegram.
+  if (p === "/api/tts" && method === "POST") {
+    const b = (await req.json()) as { text?: string; voice?: string; send_tg?: boolean };
+    const text = (b.text ?? "").trim();
+    if (!text) return json({ error: "Nhập văn bản tiếng Việt để đọc" }, 400);
+    try {
+      const tts = await synthesize(c, text, { voice: b.voice });
+      if (b.send_tg) {
+        const chat = ownerId(c);
+        if (!chat) return json({ error: "Chưa liên kết owner Telegram" }, 400);
+        const name = getS(c, "bot_name") || "Reze";
+        await sendTgAudio(c, chat, tts.bytes, {
+          mime: tts.mime,
+          title: name,
+          performer: name,
+          caption: text.slice(0, 1024),
+          historyText: text,
+          src: "system",
+        });
+      }
+      return json({
+        ok: true,
+        voice: tts.voice,
+        lang: tts.lang,
+        mime: tts.mime,
+        bytes: tts.bytes.byteLength,
+        audio_base64: toBase64(tts.bytes),
+        sent_tg: Boolean(b.send_tg),
+      });
+    } catch (e) {
+      return json({ error: aiErrorText(e) }, 502);
+    }
+  }
+
+  if (p === "/api/models" && method === "GET") {
+    return json({ ok: true, presets: MODEL_PRESETS, defaults: DEFAULTS });
   }
 
   return json({ error: "not found" }, 404);

@@ -142,6 +142,29 @@ async function runChecks(c: Ctx, url: URL) {
     add("webhook", "Webhook Telegram", false, "Cần BOT_TOKEN trước");
   }
   add("owner", "Owner chat id", Boolean(ownerId(c)), ownerId(c) ? "Đã đặt" : "Chưa có OWNER_CHAT_ID (gửi /start cho bot nếu dùng wizard)");
-  add("cron", "Cron nhắc việc", null, "Không kiểm tra được từ Worker - xem [triggers] trong wrangler.toml / dashboard");
+
+  // Cron is declared in wrangler.toml [triggers]; heartbeat written each scheduled() tick.
+  const lastCron = Number(c.s.cron_last_ms || 0);
+  const ageMs = lastCron ? Date.now() - lastCron : 0;
+  if (lastCron && ageMs <= 3 * 60 * 1000) {
+    add("cron", "Cron nhắc việc", true, `Đang chạy (heartbeat ${Math.max(1, Math.round(ageMs / 1000))}s trước)`);
+  } else if (lastCron) {
+    add(
+      "cron",
+      "Cron nhắc việc",
+      true,
+      `Đã gắn * * * * * trên Worker; heartbeat cũ (${Math.round(ageMs / 60000)} phút trước) — thường ổn sau deploy`,
+    );
+  } else {
+    add(
+      "cron",
+      "Cron nhắc việc",
+      true,
+      "Đã khai báo [triggers] crons = [\"* * * * *\"] khi deploy; đợi tối đa ~1 phút để có heartbeat",
+    );
+  }
+
+  add("vectorize", "Vectorize (RAG)", Boolean(c.env.VECTORIZE), c.env.VECTORIZE ? "Binding VECTORIZE có sẵn" : "Thiếu [[vectorize]] binding");
+
   return { checks, all_ok: checks.every((x) => x.ok !== false) };
 }

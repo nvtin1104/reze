@@ -221,8 +221,8 @@ export function App() {
             <span>{title}</span>
           </span>
         </header>
-        {/* Keep banner mounted whenever setup incomplete - hiding on #settings was shifting the stage. */}
-        {!st.done && (
+        {/* Banner only when Telegram wiring is actually missing (token / webhook / owner). */}
+        {!(st.has?.bot_token && st.has?.owner && st.has?.webhook) && (
           <div class={`setup-banner ${cur === "settings" ? "is-dim" : ""}`}>
             <Icon name="alert" size={15} />
             <span class="grow">Bot Telegram chưa được kết nối. Bạn vẫn dùng web bình thường.</span>
@@ -266,7 +266,7 @@ export function App() {
           )}
           {seen("settings") && (
             <div class={`page-pane ${cur === "settings" ? "is-active" : ""}`} aria-hidden={cur !== "settings"}>
-              <div class="page-constrain"><Settings st={st} initial={sub} onSetup={refresh} /></div>
+              <div class="page-constrain"><Settings st={st} initial={sub} onSetup={refresh} onGo={go} /></div>
             </div>
           )}
         </main>

@@ -1,6 +1,7 @@
--- Single source of truth for the D1 schema. Idempotent: safe to re-run (pnpm db:remote), CREATE ... IF NOT EXISTS only.
--- Sync columns: updated_ms = logical edit time (newest edit wins), mod_ms = server write time (the /api/sync cursor),
--- client_id = id minted by the desktop app (idempotent push), deleted_ms = soft delete (tombstone).
+-- Single source of truth for the D1 schema (consolidated 2026-12-01).
+-- Idempotent: CREATE … IF NOT EXISTS only. Future changes go in migrations/0002_*.sql.
+-- Sync columns: updated_ms = logical edit time (newest edit wins), mod_ms = server write time
+-- (the /api/sync cursor), client_id = id minted by the desktop app, deleted_ms = soft delete.
 
 CREATE TABLE IF NOT EXISTS messages (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,17 +58,17 @@ CREATE INDEX IF NOT EXISTS idx_notes_keep ON notes(deleted_ms, archived, pinned,
 
 -- Todos: optional due time; remind_ts is when the cron sends the Telegram reminder
 CREATE TABLE IF NOT EXISTS todos (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  title     TEXT NOT NULL,
-  body      TEXT NOT NULL DEFAULT '',
-  color     TEXT NOT NULL DEFAULT '',
-  pinned    INTEGER NOT NULL DEFAULT 0,
-  archived  INTEGER NOT NULL DEFAULT 0,
-  due_ts    INTEGER,
-  remind_ts INTEGER,
-  done      INTEGER NOT NULL DEFAULT 0,
-  notified  INTEGER NOT NULL DEFAULT 0,
-  ts        INTEGER NOT NULL,
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL DEFAULT '',
+  color      TEXT NOT NULL DEFAULT '',
+  pinned     INTEGER NOT NULL DEFAULT 0,
+  archived   INTEGER NOT NULL DEFAULT 0,
+  due_ts     INTEGER,
+  remind_ts  INTEGER,
+  done       INTEGER NOT NULL DEFAULT 0,
+  notified   INTEGER NOT NULL DEFAULT 0,
+  ts         INTEGER NOT NULL,
   repeat     TEXT NOT NULL DEFAULT 'none', -- none | daily | weekdays | weekly:<mask>
   all_day    INTEGER NOT NULL DEFAULT 0,
   priority   INTEGER NOT NULL DEFAULT 0, -- 0 = normal, 1 = urgent ("Gấp")
@@ -80,6 +81,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_todos_client ON todos(client_id) WHERE cli
 CREATE INDEX IF NOT EXISTS idx_todos_mod ON todos(mod_ms);
 CREATE INDEX IF NOT EXISTS idx_todos_remind ON todos(done, notified, remind_ts);
 CREATE INDEX IF NOT EXISTS idx_todos_keep ON todos(deleted_ms, archived, pinned, done, due_ts);
+CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority) WHERE priority = 1 AND deleted_ms IS NULL;
 
 -- Attachments of notes/todos reference rows in `files` (stored in R2)
 CREATE TABLE IF NOT EXISTS attachments (
@@ -91,7 +93,7 @@ CREATE TABLE IF NOT EXISTS attachments (
 );
 CREATE INDEX IF NOT EXISTS idx_attach_owner ON attachments(owner_type, owner_id);
 
--- Embeddings of note chunks for RAG (vec = JSON array)
+-- Embeddings of note chunks for RAG (vec = f32:base64 or legacy JSON)
 CREATE TABLE IF NOT EXISTS rag_chunks (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   note_id INTEGER NOT NULL,
@@ -149,23 +151,23 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires    INTEGER NOT NULL
 );
 
--- ---------- life: personal finance (0002_life) ----------
+-- ---------- life: personal finance ----------
 
 CREATE TABLE IF NOT EXISTS wallets (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   name            TEXT NOT NULL UNIQUE,
-  is_debt         INTEGER NOT NULL DEFAULT 0,
-  initial_balance INTEGER NOT NULL DEFAULT 0,
-  aliases         TEXT NOT NULL DEFAULT '[]',
+  is_debt         INTEGER NOT NULL DEFAULT 0, -- 1 = debt wallet (never blocked on negative)
+  initial_balance INTEGER NOT NULL DEFAULT 0, -- VND integer
+  aliases         TEXT NOT NULL DEFAULT '[]', -- JSON array of lowercase aliases
   sort_order      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS wallet_transfers (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  date           TEXT NOT NULL,
+  date           TEXT NOT NULL,               -- yyyy-mm-dd
   wallet_id      INTEGER NOT NULL REFERENCES wallets(id),
-  amount         INTEGER NOT NULL,
-  transfer_group TEXT NOT NULL DEFAULT '',
+  amount         INTEGER NOT NULL,            -- positive = in, negative = out
+  transfer_group TEXT NOT NULL DEFAULT '',    -- shared id for paired wallet-to-wallet transfers
   note           TEXT NOT NULL DEFAULT '',
   ts             INTEGER NOT NULL,
   deleted_ms     INTEGER
@@ -175,9 +177,9 @@ CREATE INDEX IF NOT EXISTS idx_wt_date ON wallet_transfers(date);
 
 CREATE TABLE IF NOT EXISTS expenses (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  code         TEXT NOT NULL UNIQUE,
-  date         TEXT NOT NULL,
-  time         TEXT NOT NULL DEFAULT '',
+  code         TEXT NOT NULL UNIQUE,          -- CT-YYMMDD-NN
+  date         TEXT NOT NULL,                 -- yyyy-mm-dd
+  time         TEXT NOT NULL DEFAULT '',      -- HH:mm
   category     TEXT NOT NULL,
   description  TEXT NOT NULL,
   qty          REAL NOT NULL DEFAULT 1,
@@ -187,7 +189,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   wallet_id    INTEGER NOT NULL REFERENCES wallets(id),
   merchant     TEXT NOT NULL DEFAULT '',
   receipt_code TEXT NOT NULL DEFAULT '',
-  source       TEXT NOT NULL DEFAULT 'text',
+  source       TEXT NOT NULL DEFAULT 'text',  -- text | photo | statement | web
   file_id      INTEGER,
   note         TEXT NOT NULL DEFAULT '',
   ts           INTEGER NOT NULL,
@@ -199,8 +201,8 @@ CREATE INDEX IF NOT EXISTS idx_exp_active_date_cat ON expenses(deleted_ms, date,
 
 CREATE TABLE IF NOT EXISTS pending_life_actions (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL,
-  payload    TEXT NOT NULL,
+  kind       TEXT NOT NULL,                   -- expense | transfer | reconcile
+  payload    TEXT NOT NULL,                   -- JSON
   reason     TEXT NOT NULL DEFAULT '',
   created_ts INTEGER NOT NULL,
   expires_ts INTEGER NOT NULL
@@ -208,7 +210,12 @@ CREATE TABLE IF NOT EXISTS pending_life_actions (
 
 CREATE VIEW IF NOT EXISTS v_wallet_balances AS
 SELECT
-  w.id, w.name, w.is_debt, w.initial_balance, w.aliases, w.sort_order,
+  w.id,
+  w.name,
+  w.is_debt,
+  w.initial_balance,
+  w.aliases,
+  w.sort_order,
   COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.wallet_id = w.id AND e.deleted_ms IS NULL), 0) AS total_spent,
   COALESCE((SELECT SUM(t.amount) FROM wallet_transfers t WHERE t.wallet_id = w.id AND t.deleted_ms IS NULL AND t.amount > 0), 0) AS total_in,
   COALESCE((SELECT SUM(-t.amount) FROM wallet_transfers t WHERE t.wallet_id = w.id AND t.deleted_ms IS NULL AND t.amount < 0), 0) AS total_out,
@@ -225,7 +232,7 @@ INSERT OR IGNORE INTO wallets(name, is_debt, initial_balance, aliases, sort_orde
   ('Ví điện tử',        0, 0, '["ví điện tử","momo","zalopay","ví"]', 4),
   ('VTS MoMo (ghi nợ)', 1, 0, '["vts momo","ví trả sau","vts","trả sau"]', 5);
 
--- Embeddings of expenses for RAG (0003_expense_rag)
+-- Embeddings of expenses for RAG / Vectorize sync
 CREATE TABLE IF NOT EXISTS expense_chunks (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   expense_id INTEGER NOT NULL UNIQUE REFERENCES expenses(id) ON DELETE CASCADE,

@@ -6,6 +6,7 @@ export interface Env {
   FILES: R2Bucket;
   AI: Ai;
   ASSETS: Fetcher;
+  VECTORIZE?: VectorizeIndex;
   BOT_TOKEN?: string;
   OWNER_CHAT_ID?: string;
   ADMIN_TOKEN?: string;
@@ -37,14 +38,13 @@ export const isDefaultPrompt = (v: string) => !v.trim() || v === DEFAULT_PROMPT 
 /** Editable settings (web UI) with defaults. Secrets are never listed here. */
 export const DEFAULTS: Record<string, string> = {
   ai_enabled: "1",
-  // One model per task: cheapest model that is good enough.
-  // fp8-fast costs ~4x fewer neurons than plain llama-3.1-8b-instruct.
-  // 70B stays in character far better than 8B; it costs more neurons per reply.
+  // Best model per task (Workers AI catalog as of late 2025).
   model_chat: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   model_vision: "@cf/meta/llama-3.2-11b-vision-instruct",
   model_audio: "@cf/openai/whisper-large-v3-turbo",
-  model_parse: "@cf/meta/llama-3.2-3b-instruct",
+  model_parse: "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
   model_embed: "@cf/baai/bge-m3",
+  model_tts: "xai/grok-tts",
   system_prompt: DEFAULT_PROMPT,
   bot_name: "Reze",
   user_name: "Tín",
@@ -62,6 +62,9 @@ export const DEFAULTS: Record<string, string> = {
   max_tokens: "550",
   auto_transcribe: "1", // voice messages -> text with the audio model
   auto_vision: "0", // describe attached photos when chatting
+  reply_as_voice: "0", // AI replies on Telegram as audio (Grok TTS, Vietnamese)
+  tts_voice: "ara", // eve | ara | rex | sal | leo — ara = ấm, hợp Reze
+  tts_also_text: "1", // also send text caption alongside voice
   rag_enabled: "1",
   rag_top_k: "4",
   rag_chunk_size: "500",

@@ -23,6 +23,12 @@ bucket_name = "reze-bot-files"
 binding = "AI"
 remote = true
 
+# Vector search for notes / lore / memories / expenses (bge-m3 = 1024 dims).
+# Create once: pnpm exec wrangler vectorize create reze-rag --dimensions=1024 --metric=cosine
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "reze-rag"
+
 # Web UI: Vite + Preact in web/ builds to ./dist (pnpm build:web), served by the Worker as static assets.
 # API and webhook always hit the Worker first; every other path is a static file / SPA fallback.
 [assets]

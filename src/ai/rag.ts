@@ -1,6 +1,7 @@
 import { Ctx, getS, setS } from "../config";
 import type { Persona } from "./personas";
 import { modelFor } from "./models";
+import { deleteByRef, deleteVectors, hasVectorize, queryVectors, upsertVectors, vecId } from "./vectorize";
 
 // Tiny personal-scale RAG: note chunks + embeddings stored in D1, similarity computed in the Worker.
 //
@@ -156,6 +157,7 @@ export function chunkText(text: string, size: number): string[] {
 
 export async function dropNoteIndex(c: Ctx, noteId: number) {
   await c.env.DB.prepare("DELETE FROM rag_chunks WHERE note_id=?").bind(noteId).run();
+  await deleteByRef(c, "note", String(noteId)).catch((e) => console.error("vectorize drop note", e));
 }
 
 const chunkSize = (c: Ctx) => Math.min(2000, Math.max(150, Number(getS(c, "rag_chunk_size")) || 500));
@@ -178,14 +180,25 @@ async function writeIndex(c: Ctx, items: Pending[]) {
   const vecs = all.length ? await embed(c, all) : [];
   if (vecs.length < all.length) throw new Error("embedding trả về thiếu vector");
   const stmts: D1PreparedStatement[] = [];
+  const toUpsert: { id: string; values: Float32Array; metadata: Parameters<typeof upsertVectors>[1][number]["metadata"] }[] = [];
   let i = 0;
   for (const p of items) {
     stmts.push(c.env.DB.prepare("DELETE FROM rag_chunks WHERE note_id=?").bind(p.noteId));
+    await deleteByRef(c, "note", String(p.noteId)).catch(() => {});
+    let chunk = 0;
     for (const ch of p.chunks) {
-      stmts.push(c.env.DB.prepare("INSERT INTO rag_chunks(note_id,text,vec) VALUES(?,?,?)").bind(p.noteId, ch, encodeVec(vecs[i++])));
+      const v = vecs[i++];
+      stmts.push(c.env.DB.prepare("INSERT INTO rag_chunks(note_id,text,vec) VALUES(?,?,?)").bind(p.noteId, ch, encodeVec(v)));
+      toUpsert.push({
+        id: vecId("note", String(p.noteId), chunk),
+        values: v,
+        metadata: { kind: "note", ref: String(p.noteId), title: p.title, text: ch, chunk },
+      });
+      chunk++;
     }
   }
   for (let j = 0; j < stmts.length; j += 50) await c.env.DB.batch(stmts.slice(j, j + 50));
+  await upsertVectors(c, toUpsert).catch((e) => console.error("vectorize upsert notes", e));
 }
 
 export async function indexNote(c: Ctx, noteId: number, title: string, body: string) {
@@ -216,12 +229,48 @@ const words = (s: string) => new Set(s.toLowerCase().normalize("NFC").match(/[\p
 export async function searchNotes(c: Ctx, query: string, qvec?: Float32Array | null): Promise<{ note_id: number; title: string; text: string; score: number }[]> {
   const k = Math.max(1, Number(getS(c, "rag_top_k")) || 4);
   const min = Number(getS(c, "rag_min_score")) || 0.4;
+  const q = qvec ?? (await embedQuery(c, query));
+  if (!q) return [];
+
+  // Prefer Cloudflare Vectorize when bound (scales beyond loading every D1 vector).
+  if (hasVectorize(c)) {
+    const tinMoi = query.match(/Tin mới:\s*([\s\S]+)$/i)?.[1]?.trim();
+    const qw = words([tinMoi, query].filter(Boolean).join(" "));
+    const hits = await queryVectors(c, q, { topK: Math.min(50, k * 6), kind: "note" });
+    const perNote = new Map<number, number>();
+    const out: { note_id: number; title: string; text: string; score: number }[] = [];
+    for (const h of hits) {
+      const noteId = Number(h.metadata.ref);
+      if (!Number.isFinite(noteId)) continue;
+      const title = h.metadata.title ?? "";
+      const text = h.metadata.text;
+      let hit = 0;
+      let titleHit = 0;
+      if (qw.size) {
+        const titleW = words(title);
+        const bodyW = words(text);
+        for (const w of qw) {
+          if (titleW.has(w)) { hit++; titleHit++; }
+          else if (bodyW.has(w)) hit++;
+        }
+      }
+      const kw = qw.size ? hit / qw.size : 0;
+      const score = h.score + 0.14 * kw + (qw.size ? 0.08 * (titleHit / qw.size) : 0);
+      if (h.score < min - 0.08 && score < min) continue;
+      const used = perNote.get(noteId) ?? 0;
+      if (used >= 2) continue;
+      perNote.set(noteId, used + 1);
+      out.push({ note_id: noteId, title, text: text.slice(0, 600), score });
+      if (out.length >= k) break;
+    }
+    if (out.length) return out;
+    // Empty Vectorize (not reindexed yet) → fall through to D1.
+  }
+
   const { results } = await c.env.DB.prepare(
     "SELECT r.id,r.note_id,r.text,n.title FROM rag_chunks r JOIN notes n ON n.id=r.note_id WHERE n.deleted_ms IS NULL ORDER BY r.id DESC LIMIT 5000",
   ).all<{ id: number; note_id: number; text: string; title: string }>();
   if (!results.length) return [];
-  const q = qvec ?? (await embedQuery(c, query));
-  if (!q) return [];
   const vecs = await vectorsFor(c, "rag_chunks", results.map((r) => r.id));
   // Keyword side prefers the newest user line when the query was context-expanded.
   const tinMoi = query.match(/Tin mới:\s*([\s\S]+)$/i)?.[1]?.trim();
@@ -266,7 +315,7 @@ const loreCache = new Map<string, { ver: string; rows: { id: number; kind: strin
 /** (Re)embed a persona's lore when it is missing, its version changed or the embedding model changed. */
 export async function ensureLoreIndexed(c: Ctx, p: Persona) {
   const key = `lore_ver:${p.id}`;
-  const ver = `${p.version}|${modelFor(c, "embed")}|f32`;
+  const ver = `${p.version}|${modelFor(c, "embed")}|f32|vz`;
   if (c.s[key] === ver) return;
   const vecs = await embed(c, p.lore.map((l) => l.text));
   const stmts = [
@@ -275,6 +324,15 @@ export async function ensureLoreIndexed(c: Ctx, p: Persona) {
       c.env.DB.prepare("INSERT INTO lore_chunks(persona,kind,text,vec) VALUES(?,?,?,?)").bind(p.id, l.kind, l.text, encodeVec(vecs[j]))),
   ];
   await c.env.DB.batch(stmts);
+  await deleteByRef(c, "lore", p.id, Math.max(64, p.lore.length + 8)).catch(() => {});
+  await upsertVectors(
+    c,
+    p.lore.slice(0, vecs.length).map((l, j) => ({
+      id: vecId("lore", p.id, j),
+      values: vecs[j],
+      metadata: { kind: "lore", ref: p.id, text: l.text, chunk: j, lore_kind: l.kind },
+    })),
+  ).catch((e) => console.error("vectorize upsert lore", e));
   loreCache.delete(p.id);
   for (const k of [...vecCache.keys()]) {
     if (k.startsWith("lore_chunks:")) vecCache.delete(k);
@@ -285,7 +343,14 @@ export async function ensureLoreIndexed(c: Ctx, p: Persona) {
 /** Best-matching lore: up to 2 dialogue examples + 3 other snippets (cached in isolate RAM). */
 export async function searchLore(c: Ctx, p: Persona, q: Float32Array): Promise<{ kind: string; text: string }[]> {
   await ensureLoreIndexed(c, p);
-  const ver = `${p.version}|${modelFor(c, "embed")}|f32`;
+  if (hasVectorize(c)) {
+    const hits = await queryVectors(c, q, { topK: 12, kind: "lore", ref: p.id });
+    const ex = hits.filter((h) => h.metadata.lore_kind === "example" && h.score >= 0.3).slice(0, 2);
+    const other = hits.filter((h) => h.metadata.lore_kind !== "example" && h.score >= 0.35).slice(0, 3);
+    const out = [...other, ...ex].map((h) => ({ kind: h.metadata.lore_kind || "lore", text: h.metadata.text }));
+    if (out.length) return out;
+  }
+  const ver = `${p.version}|${modelFor(c, "embed")}|f32|vz`;
   let cached = loreCache.get(p.id);
   if (!cached || cached.ver !== ver) {
     const { results } = await c.env.DB.prepare("SELECT id,kind,text FROM lore_chunks WHERE persona=?")
@@ -340,10 +405,16 @@ export async function indexExpense(c: Ctx, e: ExpenseIndexInput) {
   )
     .bind(e.id, text, encodeVec(vec))
     .run();
+  await upsertVectors(c, [{
+    id: vecId("expense", String(e.id), 0),
+    values: vec,
+    metadata: { kind: "expense", ref: String(e.id), text, chunk: 0 },
+  }]).catch((err) => console.error("vectorize upsert expense", err));
 }
 
 export async function dropExpenseIndex(c: Ctx, expenseId: number) {
   await c.env.DB.prepare("DELETE FROM expense_chunks WHERE expense_id=?").bind(expenseId).run();
+  await deleteVectors(c, [vecId("expense", String(expenseId), 0)]).catch((e) => console.error("vectorize drop expense", e));
 }
 
 export async function reindexExpenses(c: Ctx): Promise<number> {
@@ -366,6 +437,14 @@ export async function reindexExpenses(c: Ctx): Promise<number> {
     );
   }
   for (let j = 0; j < stmts.length; j += 50) await c.env.DB.batch(stmts.slice(j, j + 50));
+  await upsertVectors(
+    c,
+    results.slice(0, vecs.length).map((e, i) => ({
+      id: vecId("expense", String(e.id), 0),
+      values: vecs[i],
+      metadata: { kind: "expense", ref: String(e.id), text: texts[i], chunk: 0 },
+    })),
+  ).catch((e) => console.error("vectorize reindex expenses", e));
   return results.length;
 }
 
@@ -378,16 +457,40 @@ export async function searchExpenses(
 ): Promise<{ expense_id: number; text: string; score: number }[]> {
   const k = opts?.topK ?? 6;
   const min = opts?.minScore ?? 0.38;
+  const q = qvec ?? (await embedQuery(c, query));
+  if (!q) return [];
+  const qw = words(query);
+
+  if (hasVectorize(c)) {
+    const hits = await queryVectors(c, q, { topK: Math.min(50, k * 3), kind: "expense" });
+    const out = hits
+      .map((h) => {
+        let hit = 0;
+        if (qw.size) {
+          const tw = words(h.metadata.text);
+          for (const w of qw) if (tw.has(w)) hit++;
+        }
+        return {
+          expense_id: Number(h.metadata.ref),
+          text: h.metadata.text,
+          sem: h.score,
+          score: h.score + 0.12 * (qw.size ? hit / qw.size : 0),
+        };
+      })
+      .filter((r) => Number.isFinite(r.expense_id) && r.sem >= min)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, k)
+      .map(({ expense_id, text, score }) => ({ expense_id, text, score }));
+    if (out.length) return out;
+  }
+
   const { results } = await c.env.DB.prepare(
     `SELECT ec.id, ec.expense_id, ec.text
      FROM expense_chunks ec JOIN expenses e ON e.id = ec.expense_id
      WHERE e.deleted_ms IS NULL ORDER BY ec.id DESC LIMIT 2000`,
   ).all<{ id: number; expense_id: number; text: string }>();
   if (!results.length) return [];
-  const q = qvec ?? (await embedQuery(c, query));
-  if (!q) return [];
   const vecs = await vectorsFor(c, "expense_chunks", results.map((r) => r.id));
-  const qw = words(query);
   return results
     .map((r) => {
       const v = vecs.get(r.id);

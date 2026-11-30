@@ -37,6 +37,71 @@ export async function sendTgText(
   return saveMsg(c, chat, "out", src, text);
 }
 
+/**
+ * Send MP3/OGG audio via Telegram `sendAudio` (works for Grok TTS MP3).
+ * Records the caption/text in history so web chat still shows the reply.
+ */
+export async function sendTgAudio(
+  c: Ctx,
+  chat: string,
+  bytes: ArrayBuffer,
+  opts: {
+    filename?: string;
+    mime?: string;
+    title?: string;
+    performer?: string;
+    caption?: string;
+    src?: "ai" | "system";
+    historyText?: string;
+  } = {},
+): Promise<MsgRow> {
+  const mime = opts.mime || "audio/mpeg";
+  const filename = opts.filename || (mime.includes("ogg") ? "reze.ogg" : "reze.mp3");
+  const fd = new FormData();
+  fd.append("chat_id", chat);
+  fd.append("audio", new Blob([bytes], { type: mime }), filename);
+  if (opts.title) fd.append("title", opts.title.slice(0, 64));
+  if (opts.performer) fd.append("performer", opts.performer.slice(0, 64));
+  if (opts.caption) fd.append("caption", opts.caption.slice(0, 1024));
+  const r = await tg(c, "sendAudio", fd);
+  if (!r.ok) throw new Error(r.description ?? "sendAudio failed");
+  return saveMsg(c, chat, "out", opts.src ?? "ai", opts.historyText ?? opts.caption ?? "[voice]");
+}
+
+/** Prefer voice-note bubble when bytes look like OGG; otherwise sendAudio (MP3). */
+export async function sendTgVoiceNote(
+  c: Ctx,
+  chat: string,
+  bytes: ArrayBuffer,
+  opts: {
+    mime?: string;
+    caption?: string;
+    src?: "ai" | "system";
+    historyText?: string;
+    title?: string;
+  } = {},
+): Promise<MsgRow> {
+  const mime = opts.mime || "audio/mpeg";
+  const asVoice = /ogg|opus/i.test(mime);
+  if (asVoice) {
+    const fd = new FormData();
+    fd.append("chat_id", chat);
+    fd.append("voice", new Blob([bytes], { type: mime }), "voice.ogg");
+    if (opts.caption) fd.append("caption", opts.caption.slice(0, 1024));
+    const r = await tg(c, "sendVoice", fd);
+    if (!r.ok) throw new Error(r.description ?? "sendVoice failed");
+    return saveMsg(c, chat, "out", opts.src ?? "ai", opts.historyText ?? opts.caption ?? "[voice]");
+  }
+  return sendTgAudio(c, chat, bytes, {
+    mime,
+    title: opts.title ?? "Reze",
+    performer: "Reze",
+    caption: opts.caption,
+    src: opts.src,
+    historyText: opts.historyText,
+  });
+}
+
 export type TgFile = { file_id: string; file_unique_id?: string; file_name?: string; mime_type?: string; file_size?: number };
 type TgPhoto = { file_id: string; file_unique_id?: string; file_size?: number; width?: number; height?: number };
 export type TgMsg = {

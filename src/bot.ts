@@ -1,5 +1,5 @@
 import { transcribe } from "./ai/audio";
-import { aiCommandReply, aiReply, notifyQuotaTg } from "./ai/chat";
+import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
 import { describeImage } from "./ai/vision";
@@ -123,7 +123,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     try {
       const reply = await aiReply(c);
       if (reply) {
-        await sendTgText(c, owner, reply, "ai");
+        await deliverAiReply(c, owner, reply);
         await afterReply(c); // already inside waitUntil
       }
     } catch (e) {
