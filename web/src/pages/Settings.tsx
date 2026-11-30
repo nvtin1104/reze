@@ -111,7 +111,7 @@ function Form({ pane }: { pane: string }) {
           {f.kind === "bool"
             ? <label class="toggle"><input type="checkbox" checked={!!v[f.key]} onChange={(e) => set(f.key, (e.target as HTMLInputElement).checked)} /> {f.label}</label>
             : <>
-                <label>{f.label}{f.hint && <span> — {f.hint}</span>}</label>
+                <label>{f.label}{f.hint && <span> - {f.hint}</span>}</label>
                 {f.kind === "select"
                   ? <select value={String(v[f.key] ?? "")} onChange={(e) => set(f.key, (e.target as HTMLSelectElement).value)}>
                       {f.options?.map(([val, lab]) => <option value={val}>{lab}</option>)}

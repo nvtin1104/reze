@@ -45,7 +45,7 @@ export function PersonaPane({ reloadKey }: { reloadKey: number }) {
         <span class={`tag ${aiOn ? "ok" : "bad"}`}>{aiOn ? "Đang hoạt động" : "Đang tắt AI"}</span>
       </div>
       <p class="muted sec-sub" style="margin-bottom:10px">
-        Nhân vật và cách xưng hô được cố định trực tiếp từ file RAG mặc định <code>{meta.source}</code> — không cần chỉnh sửa thủ công.
+        Nhân vật và cách xưng hô được cố định trực tiếp từ file RAG mặc định <code>{meta.source}</code> - không cần chỉnh sửa thủ công.
       </p>
 
       <div class="grid2" style="margin-bottom:10px">
@@ -71,7 +71,7 @@ export function PersonaPane({ reloadKey }: { reloadKey: number }) {
         <span class="tag">Cố định</span>
       </div>
 
-      <div class="board-prompt-box" style="margin-top:0">
+      <div class="callout" style="margin-top:0">
         <b>Tính cách & Tiểu sử cốt lõi:</b> Ngọt ngào, tinh nghịch, hay trêu nhẹ làm anh {meta.user_name} bối rối, đôi lúc thoáng nét trầm buồn về quá khứ cô độc ở Liên Xô và luôn khao khát cuộc sống bình yên tại Crossroads Café bên cạnh {meta.user_name}. Khi anh mệt hoặc buồn thì rất dịu dàng, quan tâm như người yêu thật sự; khi nhờ việc hay hỏi kiến thức/code vẫn trả lời chính xác, rõ ràng.
       </div>
     </div>

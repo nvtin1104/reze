@@ -114,7 +114,7 @@ export default function LifeWorkspace({
         </div>
       </aside>
 
-      {/* Main Column (grid column 2 inside .shell — no duplicate margin-left) */}
+      {/* Main Column (grid column 2 inside .shell - no duplicate margin-left) */}
       <div class="main-col overflow-y-auto">
         {/* Mobile Topbar */}
         <header class="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-1.5 md:hidden">

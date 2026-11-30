@@ -19,16 +19,16 @@ import { now } from "./utils";
 
 export const HELP = [
   "Lệnh:",
-  "/note Tiêu đề | nội dung — tạo ghi chú (gửi kèm ảnh/file hoặc reply vào ảnh để đính kèm)",
-  "/todo Việc cần làm [thời gian] — vd: /todo Gọi khách mai 9h, /todo Uống thuốc 30p nữa",
-  "/checknote [từ khóa | số] — xem/tìm ghi chú",
-  "/checktodo [today | all | done] — danh sách việc, có nút Xong/+1h/Xóa",
-  "/logout — đăng xuất mọi phiên web đã đăng nhập qua Telegram",
-  "/copy nội dung — đẩy vào bảng sao chép của app PC (hoặc reply /copy vào một tin; /copy trống để xem gần đây)",
-  "/remember điều cần nhớ — AI ghi nhớ lâu dài về bạn",
-  "/memory — xem AI đang nhớ gì (có nút xóa) · /forget <số> — xóa một điều",
-  "/spend [mô tả + số tiền] — ghi chi tiêu (để trống xem hôm nay)",
-  "/wallet [ví số tiền] — xem/đối soát số dư ví · /transfer [nội dung] — nạp/rút/chuyển tiền · /stats [YYYY-MM] — thống kê chi tiêu",
+  "/note Tiêu đề | nội dung - tạo ghi chú (gửi kèm ảnh/file hoặc reply vào ảnh để đính kèm)",
+  "/todo Việc cần làm [thời gian] - vd: /todo Gọi khách mai 9h, /todo Uống thuốc 30p nữa",
+  "/checknote [từ khóa | số] - xem/tìm ghi chú",
+  "/checktodo [today | all | done] - danh sách việc, có nút Xong/+1h/Xóa",
+  "/logout - đăng xuất mọi phiên web đã đăng nhập qua Telegram",
+  "/copy nội dung - đẩy vào bảng sao chép của app PC (hoặc reply /copy vào một tin; /copy trống để xem gần đây)",
+  "/remember điều cần nhớ - AI ghi nhớ lâu dài về bạn",
+  "/memory - xem AI đang nhớ gì (có nút xóa) · /forget <số> - xóa một điều",
+  "/spend [mô tả + số tiền] - ghi chi tiêu (để trống xem hôm nay)",
+  "/wallet [ví số tiền] - xem/đối soát số dư ví · /transfer [nội dung] - nạp/rút/chuyển tiền · /stats [YYYY-MM] - thống kê chi tiêu",
   "Gửi tin nhắn thường để hỏi AI (mở đầu /ooc để nói chuyện ngoài vai). Gửi voice sẽ được chuyển thành chữ.",
 ].join("\n");
 

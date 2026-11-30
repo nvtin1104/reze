@@ -21,7 +21,7 @@ Nên mở trang web ngay sau khi deploy ở chế độ non-IT: ai tạo mật k
 | Lệnh | Việc |
 |---|---|
 | `/note Tiêu đề \| nội dung` | Tạo ghi chú. Gửi kèm ảnh/file (hoặc reply vào ảnh) để đính kèm |
-| `/todo Gọi khách mai 9h` | Tạo việc, hẹn giờ ("30p nữa", "25/12 14:30", "chiều nay 5h") — bot nhắn lại đúng giờ (cron mỗi phút) |
+| `/todo Gọi khách mai 9h` | Tạo việc, hẹn giờ ("30p nữa", "25/12 14:30", "chiều nay 5h") - bot nhắn lại đúng giờ (cron mỗi phút) |
 | `/checknote [từ khóa \| số]` | Xem/tìm ghi chú |
 | `/checktodo [today \| all \| done]` | Danh sách việc, nút Xong / +1h / Xóa |
 

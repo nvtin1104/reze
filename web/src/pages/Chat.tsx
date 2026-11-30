@@ -5,7 +5,7 @@ import { Avatar, useProfiles } from "../profile";
 
 type Msg = { id: number; dir: "in" | "out"; src: string; text: string; ts: number; file_id: number | null; file_name: string | null; file_size: number | null };
 
-export function Chat() {
+export function Chat({ active = true }: { active?: boolean }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [draft, setDraft] = useState("");
@@ -31,14 +31,15 @@ export function Chat() {
     if (streaming.current) return;
     try { const r = await api<{ messages: Msg[] }>(`/api/messages?after=${last.current}`); if (r.messages.length) merge(r.messages); } catch {}
   };
-  // Poll only while the tab is visible, and catch up immediately when it comes back.
+  // Poll only while the Chat tab AND browser tab are visible; catch up immediately on return.
   useEffect(() => {
+    if (!active) return;
     poll();
-    const t = setInterval(() => { if (!document.hidden) poll(); }, 3500);
+    const t = setInterval(() => { if (!document.hidden) poll(); }, 5000);
     const onVis = () => { if (!document.hidden) poll(); };
     document.addEventListener("visibilitychange", onVis);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
-  }, []);
+  }, [active]);
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [msgs.length, draft]);
 
   const send = async () => {

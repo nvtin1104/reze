@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, token, useHash } from "./api";
 import { Icon, IconName, Logo } from "./Icon";
-import { Board } from "./pages/Board";
 import { Chat } from "./pages/Chat";
 import { Files } from "./pages/Files";
-import { Journal } from "./pages/Journal";
 import { Notes } from "./pages/Notes";
 import { Settings } from "./pages/Settings";
 import { Setup, SetupState } from "./pages/Setup";
@@ -100,9 +98,7 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
 
 const TABS: [string, string, IconName][] = [
   ["today", "Hôm nay", "sparkle"],
-  ["board", "Bảng AI", "board"],
   ["chat", "Trò chuyện", "chat"],
-  ["journal", "Nhật ký", "book"],
   ["notes", "Ghi chú", "note"],
   ["todos", "Lời nhắc", "bell"],
   ["files", "Tệp", "folder"],
@@ -144,7 +140,7 @@ export function App() {
   // Warm routes off the animation frame so first paint stays stable.
   useEffect(() => {
     if (!authed) return;
-    const warm = ["board", "notes", "todos", "chat", "journal", "files", "settings"];
+    const warm = ["notes", "todos", "chat", "files", "settings"];
     let cancelled = false;
     const t = window.setTimeout(() => {
       requestAnimationFrame(() => {
@@ -158,9 +154,10 @@ export function App() {
     }, 1200);
     return () => { cancelled = true; clearTimeout(t); };
   }, [authed]);
-  // Legacy #life overview/expenses → today/spend; wallets/stats keep dedicated shell
+  // Legacy routes → #today
   useEffect(() => {
-    if (cur === "life" && sub !== "wallets" && sub !== "stats") go("today/spend");
+    if (cur === "board" || cur === "journal") go("today");
+    else if (cur === "life" && sub !== "wallets" && sub !== "stats") go("today/spend");
   }, [cur, sub]);
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(NAV_KEY, c ? "0" : "1"); } catch {} return !c; });
   const seen = (k: string) => visited.current.has(k);
@@ -224,7 +221,7 @@ export function App() {
             <span>{title}</span>
           </span>
         </header>
-        {/* Keep banner mounted whenever setup incomplete — hiding on #settings was shifting the stage. */}
+        {/* Keep banner mounted whenever setup incomplete - hiding on #settings was shifting the stage. */}
         {!st.done && (
           <div class={`setup-banner ${cur === "settings" ? "is-dim" : ""}`}>
             <Icon name="alert" size={15} />
@@ -247,19 +244,9 @@ export function App() {
               </div>
             </div>
           )}
-          {seen("board") && (
-            <div class={`page-pane ${cur === "board" ? "is-active" : ""}`} aria-hidden={cur !== "board"}>
-              <div class="page-constrain"><Board onGo={go} /></div>
-            </div>
-          )}
           {seen("chat") && (
             <div class={`page-pane pane-chat ${cur === "chat" ? "is-active" : ""}`} aria-hidden={cur !== "chat"}>
-              <Chat />
-            </div>
-          )}
-          {seen("journal") && (
-            <div class={`page-pane ${cur === "journal" ? "is-active" : ""}`} aria-hidden={cur !== "journal"}>
-              <div class="page-constrain"><Journal onGo={go} /></div>
+              <Chat active={cur === "chat"} />
             </div>
           )}
           {seen("notes") && (

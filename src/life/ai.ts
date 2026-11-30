@@ -33,7 +33,7 @@ type ParsedTransfer = {
 };
 
 async function runJson<T>(c: Ctx, system: string, user: string, maxTokens = 400): Promise<T | null> {
-  const out = (await c.env.AI.run(modelFor(c, "chat") as any, {
+  const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
     messages: [
       { role: "system", content: system },
       { role: "user", content: user },

@@ -57,13 +57,13 @@ The D1 schema lives in `migrations/` (`0001_init.sql` is the full schema; `schem
 After pulling, run `pnpm db:remote` (`wrangler d1 migrations apply --remote`), then `pnpm run deploy`. Schema changes go in a
 new `migrations/000N_*.sql` file (e.g. `ALTER TABLE ... ADD COLUMN`); never edit a migration that was already applied.
 
-## API (`Authorization: Bearer ADMIN_TOKEN` header only — no `?token=`)
+## API (`Authorization: Bearer ADMIN_TOKEN` header only - no `?token=`)
 All endpoints are strictly scoped to `OWNER_CHAT_ID`:
 - `GET /api/messages?after=` (`after=latest` returns just `last_id`), `POST /api/messages {text,file_id?}` (direct chat with AI), `DELETE /api/messages`
 - `POST /api/files` (raw body, `X-Filename` URL-encoded), `GET /api/files`, `GET /api/files/:id?inline=1`, `DELETE /api/files/:id`
 - `GET|PUT /api/settings` (per-task models, personalization, RAG), `GET /api/status`
 - `GET|POST /api/notes`, `GET|PUT|DELETE /api/notes/:id`; `GET|POST /api/todos`, `GET|PUT|DELETE /api/todos/:id`; `POST|DELETE /api/{notes|todos}/:id/files`
-- `GET /api/sync?since=<ms>` and `POST /api/sync {notes:[…], todos:[…]}` — desktop-app sync. All timestamps are epoch **ms**.
+- `GET /api/sync?since=<ms>` and `POST /api/sync {notes:[…], todos:[…]}` - desktop-app sync. All timestamps are epoch **ms**.
   Pull returns every row with `mod_ms > since` (tombstones included, `deleted:true`) plus `next_since`/`more`; push upserts by
   `id` or `client_id` (idempotent), applies an item only if its `updated_ms` is not older than the row's (newest edit wins) and
   answers one `{client_id, id, applied}` per item. Deletes are soft (tombstones purged after 30 days).

@@ -85,22 +85,39 @@ export async function buildAiPayload(c: Ctx, extraSystem?: string) {
   return payloadFor(c, rows.map((m): Turn => ({ role: m.dir === "in" ? "user" : "assistant", content: m.text })), extraSystem);
 }
 
-/** System prompt + retrieved context around an explicit conversation (also used by the settings test box). */
+/** Normalize legacy "tớ/cậu" pronouns in past assistant turns (prompt-only, DB stays untouched) so Llama doesn't drift back. */
+function normalizeLegacyAssistantPronouns(text: string): string {
+  return text
+    .replace(/(^|[^\p{L}\p{N}])Tớ(?=[^\p{L}\p{N}]|$)/gu, "$1Em")
+    .replace(/(^|[^\p{L}\p{N}])tớ(?=[^\p{L}\p{N}]|$)/gu, "$1em")
+    .replace(/(^|[^\p{L}\p{N}])Cậu(?=[^\p{L}\p{N}]|$)/gu, "$1Anh")
+    .replace(/(^|[^\p{L}\p{N}])cậu(?=[^\p{L}\p{N}]|$)/gu, "$1anh");
+}
+
+const FINANCE_SIGNAL_RE =
+  /(tiền|chi\s*tiêu|chi\s+bao|đã\s+chi|tiêu\s+bao|đã\s+tiêu|ví\b|ngân\s*sách|số\s*dư|tài\s*chính|lương|thu\s*nhập|nợ|hóa\s*đơn|chuyển\s*khoản|giá\s*bao|tốn\s*bao|bao\s*nhiêu\s*tiền|vnd|vnđ|\d+\s*(?:k|tr|triệu|nghìn|ngàn|đ)\b)/i;
+
+/** System prompt + retrieved context around an explicit conversation. */
 export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
-  const history = turns.map((m) => ({
-    role: m.role,
-    content: m.content.length > AI_MSG_CHARS ? m.content.slice(0, AI_MSG_CHARS) + "…" : m.content,
-  }));
+  const history = turns.map((m) => {
+    const raw = m.content.length > AI_MSG_CHARS ? m.content.slice(0, AI_MSG_CHARS) + "…" : m.content;
+    return {
+      role: m.role,
+      content: m.role === "assistant" ? normalizeLegacyAssistantPronouns(raw) : raw,
+    };
+  });
 
   const sections = [systemPrompt(c)];
   const lt = turns[turns.length - 1];
   const last = lt && { dir: lt.role === "user" ? "in" : "out", text: lt.content };
   const persona = personaFor("reze") ?? REZE;
   if (last?.dir === "in") {
-    // One embedding of the question serves memories, lore, notes and expenses.
-    let q: Float32Array | null = null;
-    try { q = await embedQuery(c, last.text); } catch (e) { console.error("embed query", e); }
-    const lifeOn = getS(c, "life_enabled") === "1";
+    const lifeOn = getS(c, "life_enabled") === "1" && FINANCE_SIGNAL_RE.test(last.text);
+    // Run query embedding and (if finance-related) life summary in parallel.
+    const [q, lifeSummary] = await Promise.all([
+      embedQuery(c, last.text).catch((e) => (console.error("embed query", e), null)),
+      lifeOn ? getLifeSummary(c).catch(() => null) : Promise.resolve(null),
+    ]);
     const [mem, lore, notes, expHits] = await Promise.all([
       recallMemories(c, q).catch((e) => (console.error("recall", e), [] as string[])),
       persona && q ? searchLore(c, persona, q).catch((e) => (console.error("lore", e), [])) : Promise.resolve([]),
@@ -116,13 +133,12 @@ export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
     }
     if (notes.length) sections.push("GHI CHÚ LIÊN QUAN CỦA NGƯỜI DÙNG (chỉ dùng nếu hữu ích)\n" + notes.map((h) => `- [${h.title}] ${h.text}`).join("\n"));
     if (lifeOn) {
-      const s = await getLifeSummary(c).catch(() => null);
       const parts: string[] = [];
-      if (s) {
-        const totalBal = calcNetBalance(s.wallets);
-        const wLines = s.wallets.map((w) => formatWalletLine(w, s.low_balance_warning)).join(" | ");
+      if (lifeSummary) {
+        const totalBal = calcNetBalance(lifeSummary.wallets);
+        const wLines = lifeSummary.wallets.map((w) => formatWalletLine(w, lifeSummary.low_balance_warning)).join(" | ");
         parts.push(`Tổng số dư ròng: ${fmtVnd(totalBal)} | Chi tiết ví: ${wLines}`);
-        parts.push(`Tổng chi tháng ${s.month}: ${fmtVnd(s.month_spent)} (${s.month_tx_count} GD), hôm nay: ${fmtVnd(s.today_spent)}${s.monthly_budget > 0 ? `, ngân sách: ${fmtVnd(s.monthly_budget)}` : ""}`);
+        parts.push(`Tổng chi tháng ${lifeSummary.month}: ${fmtVnd(lifeSummary.month_spent)} (${lifeSummary.month_tx_count} GD), hôm nay: ${fmtVnd(lifeSummary.today_spent)}${lifeSummary.monthly_budget > 0 ? `, ngân sách: ${fmtVnd(lifeSummary.monthly_budget)}` : ""}`);
       }
       if (expHits.length) parts.push("Các khoản chi liên quan:\n" + expHits.map((h) => `- ${h.text}`).join("\n"));
       if (parts.length) {
@@ -133,15 +149,15 @@ export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
       }
     }
   }
-  // Llama copies the shape of its own past replies; a short nudge on the newest message keeps the voice fresh.
+  // Llama copies the shape of its own past replies; a short nudge on the newest message keeps the voice & pronouns locked.
   const lastMsg = history[history.length - 1];
   if (persona && lastMsg?.role === "user" && !lastMsg.content.startsWith("/ooc")) {
-    lastMsg.content += `\n\n(Nhắc: trả lời trong vai ${persona.name}, thân thiện và ấm áp, hợp cảm xúc của tin này; đừng mở đầu bằng "À" hay lặp lại câu hỏi; đừng lặp cấu trúc các câu trả lời trước.)`;
+    lastMsg.content += `\n\n(Nhắc bắt buộc: trả lời trong vai ${persona.name} - người yêu của ${FIXED_USER_NAME}; LUÔN xưng "${persona.pronouns.me}", gọi "${persona.pronouns.you}" hoặc "${persona.pronouns.you} ${FIXED_USER_NAME}"; TUYỆT ĐỐI KHÔNG dùng "tớ", "cậu", "mình", "bạn"; hợp cảm xúc của tin này; đừng mở đầu bằng "À" hay lặp lại câu hỏi.)`;
   } else if (lastMsg?.role === "user") {
-    lastMsg.content += "\n\n(Nhắc: trả lời thân thiện, ấm áp như bạn thân, hợp cảm xúc của tin này.)";
+    lastMsg.content += `\n\n(Nhắc: trả lời ấm áp, xưng "${REZE.pronouns.me}", gọi "${REZE.pronouns.you}", không dùng "tớ"/"cậu".)`;
   }
   const summary = getS(c, "chat_summary").trim();
-  if (summary) sections.push("TÓM TẮT CÁC CUỘC TRÒ CHUYỆN TRƯỚC\n" + summary);
+  if (summary) sections.push("TÓM TẮT CÁC CUỘC TRÒ CHUYỆN TRƯỚC\n" + normalizeLegacyAssistantPronouns(summary));
   if (extraSystem?.trim()) sections.push(extraSystem.trim());
 
   return {
@@ -180,7 +196,7 @@ export async function aiCommandReply(
       systemPrompt(c) +
       "\n\nNHIỆM VỤ HIỆN TẠI\n" +
       "- Một thao tác từ lệnh người dùng (hoặc lịch nhắc việc) vừa được thực hiện.\n" +
-      "- Hãy phản hồi lại người dùng thật tự nhiên, ngắn gọn, đúng tính cách và cách xưng hô của bạn.\n" +
+      "- Hãy phản hồi lại người dùng thật tự nhiên, ngắn gọn, đúng tính cách Reze (người yêu của Tín); LUÔN xưng \"em\", gọi \"anh\" (tuyệt đối không dùng \"tớ\", \"cậu\", \"mình\", \"bạn\").\n" +
       "- BẮT BUỘC giữ chính xác mọi thông tin thực tế được cung cấp (số #id, tên việc/ghi chú, ngày giờ, các mục trong danh sách, cú pháp lệnh nếu có); tuyệt đối không bịa thêm hay làm sai dữ liệu.\n" +
       "- KHÔNG dùng emoji hay icon (biểu tượng hình).\n" +
       "- Không nói kiểu máy móc hay nhắc tới 'hệ thống'.";

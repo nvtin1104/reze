@@ -136,12 +136,12 @@ async function runChecks(c: Ctx, url: URL) {
     const good = Boolean(wh.ok && secret && wh.result?.url === `${url.origin}/tg/${secret}`);
     add("webhook", "Webhook Telegram", good,
       good ? (wh.result.last_error_message ? `Có lỗi gần nhất: ${wh.result.last_error_message}` : "Đã trỏ đúng về Worker")
-        : secret ? "Webhook chưa trỏ về domain này — chạy pnpm bot:connect" : "Chưa có WEBHOOK_SECRET");
+        : secret ? "Webhook chưa trỏ về domain này - chạy pnpm bot:connect" : "Chưa có WEBHOOK_SECRET");
   } else {
     add("bot", "BOT_TOKEN", false, "Chưa có BOT_TOKEN");
     add("webhook", "Webhook Telegram", false, "Cần BOT_TOKEN trước");
   }
   add("owner", "Owner chat id", Boolean(ownerId(c)), ownerId(c) ? "Đã đặt" : "Chưa có OWNER_CHAT_ID (gửi /start cho bot nếu dùng wizard)");
-  add("cron", "Cron nhắc việc", null, "Không kiểm tra được từ Worker — xem [triggers] trong wrangler.toml / dashboard");
+  add("cron", "Cron nhắc việc", null, "Không kiểm tra được từ Worker - xem [triggers] trong wrangler.toml / dashboard");
   return { checks, all_ok: checks.every((x) => x.ok !== false) };
 }

@@ -57,7 +57,7 @@ export const DEFAULTS: Record<string, string> = {
   user_interests: "",
   user_about: "",
   memory_auto: "1", // extract lasting facts about the user from chat
-  ai_history: "20", // past messages sent with each reply
+  ai_history: "12", // past messages sent with each reply
   timezone: "7", // UTC offset in hours
   max_tokens: "500",
   auto_transcribe: "1", // voice messages -> text with the audio model

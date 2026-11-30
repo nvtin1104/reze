@@ -47,7 +47,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   }
   if (!owner) return;
 
-  // Strictly personal: any other user, id or group is silently ignored — nothing stored, nothing sent.
+  // Strictly personal: any other user, id or group is silently ignored - nothing stored, nothing sent.
   const cb = upd.callback_query;
   if (cb) {
     if (String(cb.from.id) !== owner || String(cb.message?.chat.id) !== owner) return;
@@ -62,7 +62,8 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   const ins = await c.env.DB.prepare("INSERT OR IGNORE INTO processed_updates(update_id,ts) VALUES(?,?)")
     .bind(upd.update_id, now()).run();
   if (!ins.meta.changes) return;
-  await c.env.DB.prepare("DELETE FROM processed_updates WHERE update_id < ?").bind(upd.update_id - 10000).run();
+  const prune = c.env.DB.prepare("DELETE FROM processed_updates WHERE update_id < ?").bind(upd.update_id - 10000).run().catch(() => {});
+  if (c.bg) c.bg(prune); else await prune;
 
   // Attachment on this message, or on the message it replies to (for /note /todo)
   const own = pickFile(m);

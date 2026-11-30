@@ -241,6 +241,8 @@ export async function searchNotes(c: Ctx, query: string, qvec?: Float32Array | n
 
 // ---------- persona lore ----------
 
+const loreCache = new Map<string, { ver: string; rows: { id: number; kind: string; text: string; vec: Float32Array }[] }>();
+
 /** (Re)embed a persona's lore when it is missing, its version changed or the embedding model changed. */
 export async function ensureLoreIndexed(c: Ctx, p: Persona) {
   const key = `lore_ver:${p.id}`;
@@ -253,18 +255,28 @@ export async function ensureLoreIndexed(c: Ctx, p: Persona) {
       c.env.DB.prepare("INSERT INTO lore_chunks(persona,kind,text,vec) VALUES(?,?,?,?)").bind(p.id, l.kind, l.text, encodeVec(vecs[j]))),
   ];
   await c.env.DB.batch(stmts);
+  loreCache.delete(p.id);
+  for (const k of [...vecCache.keys()]) {
+    if (k.startsWith("lore_chunks:")) vecCache.delete(k);
+  }
   await setS(c, key, ver);
 }
 
-/** Best-matching lore: up to 2 dialogue examples + 3 other snippets. */
+/** Best-matching lore: up to 2 dialogue examples + 3 other snippets (cached in isolate RAM). */
 export async function searchLore(c: Ctx, p: Persona, q: Float32Array): Promise<{ kind: string; text: string }[]> {
   await ensureLoreIndexed(c, p);
-  const { results } = await c.env.DB.prepare("SELECT id,kind,text FROM lore_chunks WHERE persona=?")
-    .bind(p.id).all<{ id: number; kind: string; text: string }>();
-  const vecs = await vectorsFor(c, "lore_chunks", results.map((r) => r.id));
-  const rows = results.filter((r) => vecs.has(r.id)).map((r) => ({ ...r, vec: vecs.get(r.id)! }));
-  const ex = topK(rows.filter((r) => r.kind === "example"), q, 2, 0.3);
-  const other = topK(rows.filter((r) => r.kind !== "example"), q, 3, 0.35);
+  const ver = `${p.version}|${modelFor(c, "embed")}|f32`;
+  let cached = loreCache.get(p.id);
+  if (!cached || cached.ver !== ver) {
+    const { results } = await c.env.DB.prepare("SELECT id,kind,text FROM lore_chunks WHERE persona=?")
+      .bind(p.id).all<{ id: number; kind: string; text: string }>();
+    const vecs = await vectorsFor(c, "lore_chunks", results.map((r) => r.id));
+    const rows = results.filter((r) => vecs.has(r.id)).map((r) => ({ ...r, vec: vecs.get(r.id)! }));
+    cached = { ver, rows };
+    loreCache.set(p.id, cached);
+  }
+  const ex = topK(cached.rows.filter((r) => r.kind === "example"), q, 2, 0.3);
+  const other = topK(cached.rows.filter((r) => r.kind !== "example"), q, 3, 0.35);
   return [...other, ...ex];
 }
 

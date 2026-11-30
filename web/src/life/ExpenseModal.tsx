@@ -50,7 +50,7 @@ export function ExpenseModal({
     setErr("");
     try {
       if (isIncome) {
-        const noteText = [f.description.trim(), f.note.trim()].filter(Boolean).join(" — ");
+        const noteText = [f.description.trim(), f.note.trim()].filter(Boolean).join(" - ");
         await api("/api/life/transfers", {
           method: "POST",
           json: {

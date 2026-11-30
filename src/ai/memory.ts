@@ -11,6 +11,7 @@ const MAX_MEMORIES = 300;
 const DUP_SCORE = 0.88;
 const MAX_FACT_CHARS = 200;
 const RECALL_ALL = 25;
+const memVecCache = new Map<number, Float32Array>();
 
 /** Messages that are bot commands, not conversation (kept out of AI history and memory). */
 export const COMMAND_RE = /^\/(start|help|note|todo|checknote|checktodo|copy|coppy|clip|remember|memory|forget|spend|expense|wallet|transfer|topup|stats|chi|vi|nap|thongke)\b/i;
@@ -22,6 +23,7 @@ export async function listMemories(c: Ctx): Promise<Memory[]> {
 
 export async function deleteMemory(c: Ctx, id: number): Promise<boolean> {
   const r = await c.env.DB.prepare("DELETE FROM memories WHERE id=?").bind(id).run();
+  memVecCache.delete(id);
   return Boolean(r.meta.changes);
 }
 
@@ -52,18 +54,30 @@ export async function addMemories(c: Ctx, facts: string[], src: "auto" | "manual
   await c.env.DB.prepare(
     `DELETE FROM memories WHERE src='auto' AND id NOT IN (SELECT id FROM memories ORDER BY src='manual' DESC, ts DESC LIMIT ?)`,
   ).bind(MAX_MEMORIES).run();
+  memVecCache.clear();
   return out;
 }
 
-/** Relevant memories for this message, plus the newest manual ones (always worth knowing). */
+/** Relevant memories for this message, plus the newest manual ones (cached vectors in isolate RAM). */
 export async function recallMemories(c: Ctx, q: Float32Array | null): Promise<string[]> {
-  const { results } = await c.env.DB.prepare("SELECT id,text,src,ts,vec FROM memories").all<Memory & { vec: string }>();
+  const { results } = await c.env.DB.prepare("SELECT id,text,src,ts FROM memories ORDER BY ts DESC").all<Memory>();
   if (!results.length) return [];
-  // A few short facts are cheap and similarity is noisy for them (Vietnamese facts score ~0.35–0.45): send them all.
-  if (results.length <= RECALL_ALL) return results.sort((a, b) => b.ts - a.ts).map((r) => r.text);
-  const hits = q ? topK(results, q, 10, 0.3) : [];
+  // A few short facts are cheap and similarity is noisy for them: send them all without touching the heavy `vec` column.
+  if (results.length <= RECALL_ALL || !q) return results.slice(0, RECALL_ALL).map((r) => r.text);
+  const missing = results.map((r) => r.id).filter((id) => !memVecCache.has(id));
+  for (let i = 0; i < missing.length; i += 90) {
+    const part = missing.slice(i, i + 90);
+    const { results: vrows } = await c.env.DB.prepare(`SELECT id,vec FROM memories WHERE id IN (${part.map(() => "?").join(",")})`)
+      .bind(...part).all<{ id: number; vec: string }>();
+    for (const r of vrows) {
+      if (memVecCache.size >= MAX_MEMORIES * 2) memVecCache.clear();
+      memVecCache.set(r.id, decodeVec(r.vec));
+    }
+  }
+  const withVec = results.filter((r) => memVecCache.has(r.id)).map((r) => ({ ...r, vec: memVecCache.get(r.id)! }));
+  const hits = topK(withVec, q, 10, 0.3);
   const ids = new Set(hits.map((h) => h.id));
-  const pinned = results.filter((r) => r.src === "manual" && !ids.has(r.id)).sort((a, b) => b.ts - a.ts).slice(0, 3);
+  const pinned = results.filter((r) => r.src === "manual" && !ids.has(r.id)).slice(0, 3);
   return [...pinned.map((p) => p.text), ...hits.map((h) => h.text)];
 }
 

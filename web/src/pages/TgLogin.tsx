@@ -22,7 +22,7 @@ export function TgLogin({ onOk }: { onOk: () => void }) {
       const r = await api<Req>("/api/auth/tg/start", { method: "POST", json: { push } });
       until.current = Date.now() + r.expires_in * 1000;
       setReq(r); setLeft(r.expires_in); setPhase("wait");
-      if (push) setNote("Đã gửi tới Telegram — mở bot và bấm Xác nhận.");
+      if (push) setNote("Đã gửi tới Telegram - mở bot và bấm Xác nhận.");
     } catch (e) {
       setErr((e as Error).message); setPhase("error");
     }
@@ -56,7 +56,7 @@ export function TgLogin({ onOk }: { onOk: () => void }) {
     setPushing(true); setErr(""); setNote("");
     try {
       await api("/api/auth/tg/push", { method: "POST", json: { id: req.id, secret: req.secret } });
-      setNote("Đã gửi tới Telegram — mở bot và bấm Xác nhận.");
+      setNote("Đã gửi tới Telegram - mở bot và bấm Xác nhận.");
     } catch (e) { setErr((e as Error).message); }
     finally { setPushing(false); }
   };
@@ -102,7 +102,7 @@ export function TgLogin({ onOk }: { onOk: () => void }) {
         <ol class="tg-steps">
           <li>Quét QR bằng điện thoại, hoặc bấm <b>Mở Telegram</b></li>
           <li>Kiểm tra mã trong tin của bot trùng với mã trên</li>
-          <li>Bấm <b>Xác nhận</b> — trang này tự đăng nhập</li>
+          <li>Bấm <b>Xác nhận</b> - trang này tự đăng nhập</li>
         </ol>
         <div class="row tg-actions">
           <a class="btn primary grow" href={req!.link} target="_blank" rel="noopener"><Icon name="send" /> Mở Telegram</a>

@@ -28,14 +28,19 @@ export type RouteDecision =
 
 const MIN_CONFIDENCE = 0.65;
 
+/** Fast-path pre-filter: skip the LLM intent router completely for plain chat with no reminder/note/time cues. */
+const ROUTER_SIGNAL_RE =
+  /(nhắc|nhớ\s+(?:gọi|nhắn|báo|mua|làm|nộp|đi|uống|họp|gửi|trả|đóng)|đừng\s+(?:để\s+)?quên|hẹn|báo\s+(?:lại|em|anh|mình|tôi)|gọi\s+(?:lại|tôi|mình|anh)|đếm\s+ngược|ghi\s*(?:chú|lại|giúp|vào)|note\b|lưu\s*(?:lại|ý|giúp|thông|mật|pass|link|vào)|todo\b|danh\s*sách|checklist|cần\s+mua|cần\s+làm|mấy\s+món|\d+\s*(?:s|giây|p|phút|h|giờ|tiếng)\s*nữa|lúc\s+\d{1,2}\s*(?:h|:|giờ)|sáng\s+mai|chiều\s+mai|tối\s+mai|ngày\s+mai|thứ\s*[2-7]|chủ\s+nhật|cuối\s+tuần|hằng\s+ngày|mỗi\s+ngày)/i;
+
 /**
- * Single-pass AI Intent Router using the main (high-capability) chat model.
+ * Single-pass AI Intent Router using the fast parse model (with a 0ms regex fast-path for plain chat).
  * Reads recent conversation context + the newest user message, classifies intent
  * (create_todo | create_note | chat), and extracts structured fields in one call.
  */
 export async function aiRouteIntent(c: Ctx, text: string): Promise<RouteDecision | null> {
   const trimmed = text.trim();
   if (!trimmed || trimmed.startsWith("/ooc")) return { intent: "chat", confidence: 1 };
+  if (!ROUTER_SIGNAL_RE.test(trimmed)) return { intent: "chat", confidence: 1 };
 
   const off = tzOffset(c);
   const nowSec = now();
@@ -76,7 +81,7 @@ export async function aiRouteIntent(c: Ctx, text: string): Promise<RouteDecision
     : trimmed.slice(0, 2000);
 
   try {
-    const out = (await c.env.AI.run(modelFor(c, "chat") as any, {
+    const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
       messages: [
         { role: "system", content: sys },
         { role: "user", content: userPrompt },

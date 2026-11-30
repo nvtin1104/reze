@@ -42,7 +42,7 @@ export function TodayTasks({
     <div class="bento-cell">
       <h3>Công việc hôm nay</h3>
       {todos.length === 0 ? (
-        <div class="empty" style="padding:20px 8px">Không còn việc nào — thảnh thơi đi.</div>
+        <div class="empty" style="padding:20px 8px">Không còn việc nào - thảnh thơi đi.</div>
       ) : (
         todos.map((t) => (
           <div

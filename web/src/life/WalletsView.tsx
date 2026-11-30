@@ -115,7 +115,7 @@ export function WalletsView({
   };
 
   const reconcile = async (w: Wallet) => {
-    const raw = prompt(`Đối soát "${w.name}" — nhập số dư THỰC TẾ hiện tại (VND):`, String(w.current_balance));
+    const raw = prompt(`Đối soát "${w.name}" - nhập số dư THỰC TẾ hiện tại (VND):`, String(w.current_balance));
     if (raw === null) return;
     const val = Number(raw.replace(/[.,\s]/g, ""));
     if (!Number.isFinite(val)) return;
@@ -293,7 +293,7 @@ export function WalletsView({
               ))}
               <tr class="life-total">
                 <td>Tổng tài khoản ròng</td>
-                <td class="muted text-right">—</td>
+                <td class="muted text-right">-</td>
                 <td class="text-right">{vnd(netTotals.spent)}</td>
                 <td class="ok text-right">{vnd(netTotals.in)}</td>
                 <td class="text-right">{vnd(netTotals.out)}</td>
