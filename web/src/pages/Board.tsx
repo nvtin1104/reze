@@ -5,8 +5,6 @@ import { Icon } from "../Icon";
 export function Board({ onGo }: { onGo: (tab: string) => void }) {
   const [settings, setSettings] = useState<Record<string, any> | null>(null);
   const [status, setStatus] = useState<any>(null);
-  const [editPersona, setEditPersona] = useState(false);
-  const [personaDraft, setPersonaDraft] = useState({ bot_name: "", user_name: "", tone: "", system_prompt: "" });
   const [toast, setToast] = useState("");
 
   const loadAll = async () => {
@@ -33,7 +31,6 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
     try {
       await api("/api/settings", { method: "PUT", json: patch });
       setSettings((prev) => ({ ...(prev ?? {}), ...patch }));
-      setEditPersona(false);
       flash(label);
     } catch (e) {
       flash((e as Error).message);
@@ -50,8 +47,8 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
   }
 
   const aiEnabled = !!settings.ai_enabled;
-  const botName = settings.bot_name || "Reze";
-  const userName = settings.user_name || "cậu";
+  const botName = "Reze";
+  const userName = "Tín";
   const tz = Number(settings.timezone ?? 7);
 
   return (
@@ -89,26 +86,16 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
               <span class="tag">UTC+{tz}</span>
             </div>
             <h3 style="font-size:17px;margin:2px 0">
-              “Chào {userName}, {botName} đây~”
+              “Chào anh {userName}, {botName} đây~”
             </h3>
             <p class="muted" style="margin:2px 0 0">
-              Giọng điệu: <b style="color:var(--fg)">{settings.tone || "Tươi tắn, tinh nghịch, gần gũi"}</b> · Ngôn ngữ: <b style="color:var(--fg)">{settings.language || "Tiếng Việt"}</b>
+              Vai trò: <b style="color:var(--fg)">Người yêu của {userName}</b> · RAG cố định: <code>reze.ts</code> · Ngôn ngữ: <b style="color:var(--fg)">Tiếng Việt</b>
             </p>
           </div>
 
           <div class="row" style="gap:6px">
-            <button
-              onClick={() => {
-                setPersonaDraft({
-                  bot_name: String(settings.bot_name ?? ""),
-                  user_name: String(settings.user_name ?? ""),
-                  tone: String(settings.tone ?? ""),
-                  system_prompt: String(settings.system_prompt ?? ""),
-                });
-                setEditPersona(!editPersona);
-              }}
-            >
-              <Icon name="edit" size={14} /> Sửa tính cách
+            <button onClick={() => onGo("settings/persona")}>
+              <Icon name="user" size={14} /> Hồ sơ RAG
             </button>
             <button
               class={aiEnabled ? "danger" : "primary"}
@@ -119,48 +106,9 @@ export function Board({ onGo }: { onGo: (tab: string) => void }) {
           </div>
         </div>
 
-        {/* Chỉnh nhanh nhân vật AI hoặc xem chỉ dẫn gốc */}
-        {editPersona ? (
-          <div class="board-edit-box">
-            <div class="grid2">
-              <div>
-                <label style="margin-top:0">Tên trợ lý AI</label>
-                <input
-                  value={personaDraft.bot_name}
-                  onInput={(e) => setPersonaDraft({ ...personaDraft, bot_name: (e.target as HTMLInputElement).value })}
-                />
-              </div>
-              <div>
-                <label style="margin-top:0">Tên của bạn</label>
-                <input
-                  value={personaDraft.user_name}
-                  onInput={(e) => setPersonaDraft({ ...personaDraft, user_name: (e.target as HTMLInputElement).value })}
-                />
-              </div>
-            </div>
-            <label>Giọng điệu</label>
-            <input
-              value={personaDraft.tone}
-              placeholder="vd: thân thiện, hài hước, ngắn gọn"
-              onInput={(e) => setPersonaDraft({ ...personaDraft, tone: (e.target as HTMLInputElement).value })}
-            />
-            <label>Chỉ dẫn hệ thống</label>
-            <textarea
-              value={personaDraft.system_prompt}
-              onInput={(e) => setPersonaDraft({ ...personaDraft, system_prompt: (e.target as HTMLTextAreaElement).value })}
-            />
-            <div class="row" style="margin-top:10px">
-              <button class="primary" onClick={() => saveSetting(personaDraft, "Đã cập nhật nhân vật AI!")}>
-                <Icon name="check" size={14} /> Lưu thay đổi
-              </button>
-              <button onClick={() => setEditPersona(false)}>Hủy</button>
-            </div>
-          </div>
-        ) : (
-          <div class="board-prompt-box">
-            “{settings.system_prompt || "Trợ lý cá nhân thông minh, hỗ trợ ghi chú, nhắc việc và giải đáp nhanh."}”
-          </div>
-        )}
+        <div class="board-prompt-box">
+          “Reze (Crossroads Café · Quỷ Bom) — ngọt ngào, tinh nghịch, dịu dàng bên cạnh anh {userName}, kiêm trợ lý ghi chú, nhắc việc và quản lý chi tiêu chuẩn xác.”
+        </div>
 
         {/* Thống kê tổng quan */}
         <div class="board-stats">

@@ -237,11 +237,11 @@ export function Settings({ st, initial, onSetup }: { st: SetupState; initial?: s
     <div>
       <div class="page-head"><h2>Cài đặt</h2></div>
       <div class="seg">{tabs.map(([k, l]) => <button class={pane === k ? "on" : ""} onClick={() => setPane(k)}>{l}</button>)}</div>
-      {pane === "persona" && <TgProfileCard onSynced={() => setFormKey((k) => k + 1)} />}
       {pane === "persona" && <PersonaPane reloadKey={formKey} />}
       {pane === "features" && <QuickSwitches reloadKey={formKey} />}
       {PANES[pane] && <Form key={`${pane}-${formKey}`} pane={pane} />}
       {pane === "memory" && <Memories />}
+      {pane === "conn" && <TgProfileCard onSynced={() => setFormKey((k) => k + 1)} />}
       {pane === "conn" && <Connection />}
       {pane === "setup" && (
         <div>

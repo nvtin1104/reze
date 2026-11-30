@@ -70,20 +70,20 @@ export type DashboardData = {
   meta: { categories: string[] };
 };
 
-/** Notion-harmonized chart palette */
+/** Reze Second Café harmonized chart palette */
 export const CAT_COLORS: Record<string, string> = {
-  "Ăn uống": "#2383E2",
-  "Đi chợ": "#0F7B6C",
-  "Di chuyển": "#D9730D",
-  "Nhà ở": "#6940A5",
-  "Hóa đơn": "#DFAB01",
-  "Mua sắm": "#AD1A72",
-  "Sức khỏe": "#E03E3E",
-  "Giải trí": "#448361",
-  "Học tập": "#337EA9",
-  "Công việc": "#37352F",
-  "Gia đình & Quà": "#C14C8A",
-  "Khác": "#9B9A97",
+  "Ăn uống": "#5B3E82",
+  "Đi chợ": "#1E7E5B",
+  "Di chuyển": "#8B5CF6",
+  "Nhà ở": "#7C5DA6",
+  "Hóa đơn": "#10B981",
+  "Mua sắm": "#A855F7",
+  "Sức khỏe": "#D13B4B",
+  "Giải trí": "#C26A1B",
+  "Học tập": "#2D8A6B",
+  "Công việc": "#482F69",
+  "Gia đình & Quà": "#B45399",
+  "Khác": "#857F94",
 };
 
 export function vnd(n: number): string {

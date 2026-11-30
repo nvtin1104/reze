@@ -46,13 +46,13 @@ export const DEFAULTS: Record<string, string> = {
   model_parse: "@cf/meta/llama-3.2-3b-instruct",
   model_embed: "@cf/baai/bge-m3",
   system_prompt: DEFAULT_PROMPT,
-  bot_name: "",
-  user_name: "",
-  tone: "",
-  language: "",
-  persona: "reze", // character the AI plays ("" = plain assistant); see ai/personas
-  bot_pronoun: "", // how the AI refers to itself ("" = persona default)
-  user_pronoun: "", // how the AI addresses the user ("" = persona default)
+  bot_name: "Reze",
+  user_name: "Tín",
+  tone: "ngọt ngào, tinh nghịch, dịu dàng như người yêu",
+  language: "Tiếng Việt",
+  persona: "reze", // fixed default RAG persona; see src/ai/personas/reze.ts
+  bot_pronoun: "em",
+  user_pronoun: "anh",
   user_job: "",
   user_interests: "",
   user_about: "",

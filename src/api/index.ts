@@ -2,6 +2,7 @@ import { aiErrorText } from "../ai/models";
 import { aiReply, aiStream, testReply, Turn } from "../ai/chat";
 import { addMemories, afterReply, clearSummary, deleteMemory, listMemories } from "../ai/memory";
 import { aiProcessNote, NoteAiAction } from "../ai/parse";
+import { FIXED_USER_NAME, REZE } from "../ai/personas/reze";
 import { reindexAll } from "../ai/rag";
 import { attach, detach, OwnerType } from "../attachments";
 import { addClip, clipsAfter, deleteClip, recentClips } from "../clips";
@@ -410,6 +411,15 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
     return json({
       settings,
       defaults: DEFAULTS,
+      persona_rag: {
+        id: REZE.id,
+        name: REZE.name,
+        version: REZE.version,
+        user_name: FIXED_USER_NAME,
+        pronouns: REZE.pronouns,
+        lore_count: REZE.lore.length,
+        source: "src/ai/personas/reze.ts",
+      },
       secrets: { bot_token: Boolean(botToken(c)), owner: Boolean(ownerId(c)), admin: hasAdmin(c) },
       ai_enabled: settings.ai_enabled, // legacy fields used by the old desktop client
     });

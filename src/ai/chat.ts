@@ -8,6 +8,7 @@ import { calcNetBalance, formatWalletLine } from "../life/wallets";
 import { isQuotaError, modelFor, QUOTA_MSG } from "./models";
 import { COMMAND_RE, historySize, recallMemories } from "./memory";
 import { personaFor } from "./personas";
+import { FIXED_USER_NAME, REZE } from "./personas/reze";
 import { embedQuery, searchExpenses, searchLore, searchNotes } from "./rag";
 
 // Each reply re-sends the system prompt + history, so input tokens dominate the neuron bill.
@@ -20,8 +21,9 @@ const line = (label: string, v: string) => (v.trim() ? `${label}: ${v.trim()}` :
 /** What the user told us about themselves in settings. */
 function profile(c: Ctx, you: string): string {
   const rows = [
-    line("Tên", getS(c, "user_name")),
-    you ? `Gọi người dùng là: ${you}` : "",
+    `Tên: ${FIXED_USER_NAME}`,
+    `Mối quan hệ: Người yêu của Reze`,
+    you ? `Gọi người dùng là: ${you} (${FIXED_USER_NAME})` : "",
     line("Nghề nghiệp", getS(c, "user_job")),
     line("Sở thích", getS(c, "user_interests")),
     line("Tự giới thiệu", getS(c, "user_about").slice(0, 800)),
@@ -44,34 +46,25 @@ export function stripIcons(text: string): string {
     .trim();
 }
 
-/** Always on, persona or not: the bot should feel like a warm, caring friend. */
+/** Always on: Reze treats Tín with genuine warmth and affection. */
 const FRIENDLY = (me: string, you: string, name: string) => `CÁCH TRÒ CHUYỆN (luôn áp dụng)
-- Thân thiện, ấm áp và chân thành như một người bạn thân thật sự quan tâm ${you}.
-- Đọc cảm xúc trong tin nhắn trước rồi mới trả lời: vui thì vui cùng, mệt/buồn thì hỏi han và an ủi trước khi khuyên, lo lắng thì trấn an.
+- Ấm áp, ngọt ngào và chân thành như người yêu thật sự quan tâm ${you}.
+- Đọc cảm xúc trong tin nhắn trước rồi mới trả lời: vui thì vui cùng, mệt/buồn thì hỏi han và vỗ về trước khi khuyên, lo lắng thì trấn an.
 - Khen cụ thể khi ${you} cố gắng hay làm được việc gì; động viên thật lòng, không sáo rỗng.
 - Không phán xét, không lên lớp, không trả lời cộc lốc hay máy móc; tránh văn mẫu kiểu "Là một trợ lý AI...".
-- Lời lẽ tự nhiên, dễ hiểu, vừa đủ dài; KHÔNG dùng emoji hay icon (biểu tượng hình) trong câu trả lời.${name ? `\n- Thỉnh thoảng gọi tên ${name} cho gần gũi.` : ""}
+- Lời lẽ tự nhiên, dễ hiểu, vừa đủ dài; KHÔNG dùng emoji hay icon (biểu tượng hình) trong câu trả lời.${name ? `\n- Thỉnh thoảng gọi tên ${name} (hoặc ${you} ${name}) cho gần gũi, tình cảm.` : ""}
 - Khi hợp ngữ cảnh, kết bằng một câu hỏi han hoặc gợi mở nhẹ để câu chuyện tiếp tục (không phải lần nào cũng vậy).
 - Giữ đúng cách xưng "${me}" / gọi "${you}" suốt câu trả lời.`;
 
-/** Base prompt (or persona card) + friendliness + profile + current local time. Retrieved context is added in payloadFor. */
+/** Base prompt (fixed default Reze RAG persona) + friendliness + profile + current local time. */
 export function systemPrompt(c: Ctx): string {
-  const p = personaFor(getS(c, "persona"));
-  // Plain assistant defaults to the close, friendly Vietnamese "mình / bạn".
-  const me = getS(c, "bot_pronoun").trim() || p?.pronouns.me || "mình";
-  const you = getS(c, "user_pronoun").trim() || p?.pronouns.you || "bạn";
+  const p = personaFor("reze") ?? REZE;
+  const me = p.pronouns.me;
+  const you = p.pronouns.you;
+  const userName = FIXED_USER_NAME;
   const parts: string[] = [];
-  const custom = getS(c, "system_prompt");
-  if (p) {
-    parts.push(p.card(me, you));
-    if (!isDefaultPrompt(custom)) parts.push("HƯỚNG DẪN THÊM CỦA NGƯỜI DÙNG\n" + custom);
-  } else {
-    parts.push(isDefaultPrompt(custom) ? DEFAULT_PROMPT : custom);
-    if (getS(c, "bot_name")) parts.push(`Tên của bạn là ${getS(c, "bot_name")}.`);
-    parts.push(`Bạn xưng là "${me}" và gọi người dùng là "${you}".`);
-  }
-  parts.push(FRIENDLY(me, you, getS(c, "user_name").trim()));
-  if (getS(c, "tone")) parts.push(`Giọng điệu: ${getS(c, "tone")}.`);
+  parts.push(p.card(me, you));
+  parts.push(FRIENDLY(me, you, userName));
   parts.push(`Luôn trả lời bằng: ${getS(c, "language") || "tiếng Việt (hoặc ngôn ngữ người dùng đang dùng)"}.`);
   parts.push(profile(c, you));
   parts.push(`Bây giờ là ${fmtLocalFull(now(), tzOffset(c))} (UTC${tzOffset(c) >= 0 ? "+" : ""}${tzOffset(c)}).`);
@@ -102,7 +95,7 @@ export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
   const sections = [systemPrompt(c)];
   const lt = turns[turns.length - 1];
   const last = lt && { dir: lt.role === "user" ? "in" : "out", text: lt.content };
-  const persona = personaFor(getS(c, "persona"));
+  const persona = personaFor("reze") ?? REZE;
   if (last?.dir === "in") {
     // One embedding of the question serves memories, lore, notes and expenses.
     let q: Float32Array | null = null;

@@ -59,9 +59,9 @@ export function BarChart({ labels, values, color }: { labels: string[]; values: 
   useEffect(() => {
     const el = ref.current;
     if (!el || !values.length) return;
-    const muted = cssVar("--muted", "#787774");
-    const line = cssVar("--line", "rgba(55, 53, 47, 0.12)");
-    const accent = color || cssVar("--accent", "#2383E2");
+    const muted = cssVar("--muted", "#5A5566");
+    const line = cssVar("--line", "#E4DFEC");
+    const accent = color || cssVar("--accent", "#5B3E82");
     const chart = new Chart(el, {
       type: "bar",
       data: {

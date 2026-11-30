@@ -44,7 +44,7 @@ export function SpendPane({
   const donut = {
     labels: cats.map((c) => c.category),
     values: cats.map((c) => c.this_month),
-    colors: cats.map((c) => CAT_COLORS[c.category] || "#2383E2"),
+    colors: cats.map((c) => CAT_COLORS[c.category] || "#5B3E82"),
   };
 
   return (
