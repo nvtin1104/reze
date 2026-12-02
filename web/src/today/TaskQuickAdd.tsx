@@ -22,9 +22,11 @@ export function TaskQuickAdd({
       const end = new Date();
       end.setHours(23, 59, 59, 0);
       const due_ts = Math.floor(end.getTime() / 1000);
+      // Timed (not all-day) so Telegram cron can remind; default remind in ~30 minutes.
+      const remind_ts = Math.min(due_ts, Math.floor(Date.now() / 1000) + 30 * 60);
       await api("/api/todos", {
         method: "POST",
-        json: { title: t, priority, due_ts, all_day: true },
+        json: { title: t, priority, due_ts, remind_ts, all_day: false },
       });
       onSaved();
       onClose();

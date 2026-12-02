@@ -5,8 +5,18 @@ import { isQuotaError } from "./ai/models";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
+import {
+  handleExpenseInput,
+  handleTransferInput,
+} from "./life/ai";
+import {
+  lifeEnabled,
+  looksLikeExpenseWrite,
+  looksLikeTransferWrite,
+} from "./life/route";
 import { saveMsg } from "./messages";
 import { downloadTg, ingestFile, Ingested, pickFile, sendTgText, TgMsg } from "./telegram";
+import { handleTodoInput, looksLikeReminder } from "./todoActions";
 import { now } from "./utils";
 
 type Update = {
@@ -99,10 +109,10 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     }
   }
 
-  // Keep only /start (owner welcome + web login). Everything else is normal chat.
-  if (cmd?.cmd === "start") {
-    await handleCommand(c, owner, cmd.cmd, cmd.args);
-    return;
+  // Slash commands: /start, /todo, life (/chi, /nap, /vi, /thongke, …).
+  if (cmd) {
+    const handled = await handleCommand(c, owner, cmd.cmd, cmd.args);
+    if (handled) return;
   }
 
   if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
@@ -119,7 +129,32 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     return;
   }
 
-  if (text && getS(c, "ai_enabled") === "1") {
+  if (!text) return;
+
+  // Action layer: reminders / expense / transfer writes before free-form chat.
+  try {
+    if (looksLikeReminder(text)) {
+      await handleTodoInput(c, owner, text);
+      return;
+    }
+    if (lifeEnabled(c) && looksLikeTransferWrite(text)) {
+      await handleTransferInput(c, owner, text);
+      return;
+    }
+    const photoExpense = Boolean(ingested?.mime.startsWith("image/") && looksLikeExpenseWrite(text));
+    if (lifeEnabled(c) && (looksLikeExpenseWrite(text) || photoExpense)) {
+      await handleExpenseInput(c, owner, text, {
+        fileId: fileRow,
+        fromPhoto: photoExpense,
+      });
+      return;
+    }
+  } catch (e) {
+    console.error("action route", e);
+    if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
+  }
+
+  if (getS(c, "ai_enabled") === "1") {
     try {
       const reply = await aiReply(c);
       if (reply) {
