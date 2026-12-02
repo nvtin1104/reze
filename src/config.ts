@@ -44,8 +44,8 @@ export const DEFAULTS: Record<string, string> = {
   model_audio: "@cf/openai/whisper-large-v3-turbo",
   model_parse: "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
   model_embed: "@cf/baai/bge-m3",
-  // MeloTTS — Cloudflare-hosted Workers AI (neurons / free tier).
-  model_tts: "@cf/myshell-ai/melotts",
+  // Deepgram Aura-2 — replaces deprecated MeloTTS (gone 2026-11-20).
+  model_tts: "@cf/deepgram/aura-2-en",
   system_prompt: DEFAULT_PROMPT,
   bot_name: "Reze",
   user_name: "Tín",
@@ -64,7 +64,7 @@ export const DEFAULTS: Record<string, string> = {
   auto_transcribe: "1", // voice messages -> text with the audio model
   auto_vision: "0", // describe attached photos when chatting
   reply_as_voice: "0", // AI replies on Telegram as audio (TTS)
-  tts_voice: "ara", // legacy; MeloTTS ignores voice_id
+  tts_voice: "luna", // Aura-2 speaker (luna / asteria / athena / …)
   tts_also_text: "1", // also send text caption alongside voice
   rag_enabled: "1",
   rag_top_k: "4",
@@ -86,10 +86,12 @@ export async function loadCtx(env: Env): Promise<Ctx> {
     // Legacy single-model key
     if (!s.model_chat && s.model) s.model_chat = s.model;
     // Drop provider models (need AI Gateway credits) — keep Workers AI @cf/* only.
+    // Also drop deprecated MeloTTS so settings fall back to Aura-2.
     for (const k of ["model_chat", "model_vision", "model_audio", "model_parse", "model_embed", "model_tts", "model"] as const) {
       const v = (s[k] ?? "").trim();
-      if (v && !v.startsWith("@cf/")) delete s[k];
+      if (v && (!v.startsWith("@cf/") || /melotts/i.test(v))) delete s[k];
     }
+    if (/^(ara|eve|sal|rex|leo|melotts)$/i.test((s.tts_voice ?? "").trim())) s.tts_voice = DEFAULTS.tts_voice;
     return { env, s, dbOk: true };
   } catch {
     return { env, s, dbOk: false };

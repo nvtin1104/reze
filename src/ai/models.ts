@@ -35,7 +35,7 @@ export const MODEL_PRESETS: Record<`model_${ModelKind}`, [string, string][]> = {
     ["@cf/baai/bge-base-en-v1.5", "BGE base EN — chỉ tiếng Anh"],
   ],
   model_tts: [
-    ["@cf/myshell-ai/melotts", "MeloTTS — miễn phí Workers AI (mặc định)"],
+    ["@cf/deepgram/aura-2-en", "Aura-2 EN — Deepgram (thay MeloTTS)"],
   ],
 };
 

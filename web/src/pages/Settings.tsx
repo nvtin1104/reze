@@ -34,9 +34,22 @@ const MODEL_OPTIONS: Record<string, [string, string][]> = {
     ["@cf/baai/bge-base-en-v1.5", "BGE base EN — chỉ tiếng Anh"],
   ],
   model_tts: [
-    ["@cf/myshell-ai/melotts", "MeloTTS — miễn phí Workers AI"],
+    ["@cf/deepgram/aura-2-en", "Aura-2 EN — Deepgram (thay MeloTTS)"],
   ],
 };
+
+const AURA_VOICES: [string, string][] = [
+  ["luna", "luna — ấm, gần gũi (khuyên dùng)"],
+  ["asteria", "asteria — rõ, năng động"],
+  ["athena", "athena — chắc, điềm đạm"],
+  ["aurora", "aurora — mềm"],
+  ["helena", "helena — dịu"],
+  ["hera", "hera — trang trọng"],
+  ["iris", "iris — sáng"],
+  ["juno", "juno — ấm"],
+  ["ophelia", "ophelia — nhẹ"],
+  ["thalia", "thalia — vui"],
+];
 
 const PANES: Record<string, { title: string; fields: Field[] }> = {
   models: {
@@ -59,15 +72,9 @@ const PANES: Record<string, { title: string; fields: Field[] }> = {
       { key: "rag_min_score", label: "Điểm tương đồng tối thiểu (0–1)", kind: "number" },
       {
         key: "tts_voice",
-        label: "Giọng TTS Reze",
+        label: "Giọng TTS Reze (Aura-2)",
         kind: "select",
-        options: [
-          ["ara", "ara — ấm, gần gũi (khuyên dùng)"],
-          ["eve", "eve — năng động"],
-          ["sal", "sal — cân bằng"],
-          ["rex", "rex — tự tin"],
-          ["leo", "leo — chắc chắn"],
-        ],
+        options: AURA_VOICES,
       },
     ],
   },
@@ -102,7 +109,7 @@ function QuickSwitches({ reloadKey }: { reloadKey: number }) {
     ["ai_enabled", "Bật trợ lý AI", "Tự động trả lời tin nhắn trên Web và Telegram"],
     ["rag_enabled", "Trí nhớ ghi chú (RAG Vectorize)", "AI tham khảo ghi chú qua Cloudflare Vectorize"],
     ["auto_transcribe", "Tự chuyển Voice thành chữ", "Whisper ưu tiên tiếng Việt khi language = Tiếng Việt"],
-    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "MeloTTS đọc câu trả lời → gửi audio cho bạn"],
+    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "Aura-2 đọc câu trả lời → gửi audio cho bạn"],
     ["tts_also_text", "Kèm chữ khi gửi voice", "Gửi caption / tin chữ cùng file audio"],
     ["auto_vision", "Tự mô tả ảnh đính kèm", "Tự phân tích nội dung ảnh khi chat kèm ảnh"],
   ];
@@ -200,10 +207,10 @@ function Form({ pane }: { pane: string }) {
   );
 }
 
-/** Train / preview Reze voice with any Vietnamese text → play or send to Telegram. */
+/** Train / preview Reze voice with any text → play or send to Telegram. */
 function VoiceTrain() {
-  const [text, setText] = useState("Anh ơi, em ở đây. Hôm nay anh mệt không?");
-  const [voice, setVoice] = useState("ara");
+  const [text, setText] = useState("Hey, I'm here. How was your day?");
+  const [voice, setVoice] = useState("luna");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -235,23 +242,21 @@ function VoiceTrain() {
     <div class="card">
       <h3 style="margin-bottom:4px">Luyện giọng Reze (TTS)</h3>
       <p class="muted">
-        Dùng MeloTTS trên Workers AI (miễn phí neurons). MeloTTS chủ yếu tiếng Anh.
+        Dùng Deepgram Aura-2 trên Workers AI (thay MeloTTS đã ngừng từ 20/11/2026). Aura-2 hiện chỉ tiếng Anh.
         Bật “Trả lời bằng giọng Reze” ở tab Tính năng để bot gửi audio khi chat Telegram.
       </p>
-      <label>Văn bản tiếng Việt</label>
+      <label>Văn bản (tiếng Anh cho chất lượng tốt nhất)</label>
       <textarea
         rows={4}
         value={text}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
-        placeholder="VD: Em nhớ anh rồi… hôm nay làm việc có vui không?"
+        placeholder="VD: Hey, I missed you… how was work today?"
       />
-      <label>Giọng</label>
+      <label>Giọng Aura-2</label>
       <select value={voice} onChange={(e) => setVoice((e.target as HTMLSelectElement).value)}>
-        <option value="ara">ara — ấm (Reze)</option>
-        <option value="eve">eve — năng động</option>
-        <option value="sal">sal — cân bằng</option>
-        <option value="rex">rex — tự tin</option>
-        <option value="leo">leo — chắc chắn</option>
+        {AURA_VOICES.map(([id, label]) => (
+          <option key={id} value={id}>{label}</option>
+        ))}
       </select>
       <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="primary" disabled={busy || !text.trim()} onClick={() => run(false)}>

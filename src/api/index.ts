@@ -451,7 +451,7 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
   if (p === "/api/tts" && method === "POST") {
     const b = (await req.json()) as { text?: string; voice?: string; send_tg?: boolean };
     const text = (b.text ?? "").trim();
-    if (!text) return json({ error: "Nhập văn bản tiếng Việt để đọc" }, 400);
+    if (!text) return json({ error: "Nhập văn bản để đọc (Aura-2 tốt nhất với tiếng Anh)" }, 400);
     try {
       const tts = await synthesize(c, text, { voice: b.voice });
       if (b.send_tg) {
