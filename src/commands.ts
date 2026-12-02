@@ -1,15 +1,8 @@
 import { handleLoginCallback, handleLoginStart } from "./login";
 import { Ctx } from "./config";
-import {
-  handleExpenseInput,
-  handleLifeCallback,
-  handleStatsInput,
-  handleTransferInput,
-  handleWalletInput,
-} from "./life/ai";
-import { lifeCommandOf, lifeEnabled } from "./life/route";
+import { handleLifeCallback } from "./life/ai";
 import { sendTgText, tg } from "./telegram";
-import { handleTodoCallback, handleTodoInput } from "./todoActions";
+import { handleTodoCallback } from "./todoActions";
 
 /** Splits "/cmd@bot args" into ["cmd", "args"]; null if not a command. */
 export function parseCommand(text: string): { cmd: string; args: string } | null {
@@ -18,10 +11,11 @@ export function parseCommand(text: string): { cmd: string; args: string } | null
 }
 
 /**
- * Infrastructure + life/todo slash commands.
- * - /start → welcome / Telegram web-login
- * - /chi|/spend|/expense, /nap|/transfer|/topup, /vi|/wallet, /thongke|/stats
- * - /todo
+ * Only infrastructure command remains:
+ * - /start → welcome after owner link
+ * - /start login_<id> → Telegram web-login approval
+ *
+ * Chi tiêu / nhắc việc / ví đều đi qua chat tự nhiên (classify → action).
  */
 export async function handleCommand(c: Ctx, owner: string, cmd: string, args: string): Promise<boolean> {
   if (cmd === "start") {
@@ -30,28 +24,14 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
       await handleLoginStart(c, lm[1]);
       return true;
     }
-    await sendTgText(c, owner, "Chào anh. Em ở đây, cứ nhắn bình thường là được.", "system");
+    await sendTgText(
+      c,
+      owner,
+      "Chào anh. Em ở đây — cứ nhắn tự nhiên: ghi chi, nhắc việc, xem ví… không cần gõ lệnh.",
+      "system",
+    );
     return true;
   }
-
-  if (cmd === "todo") {
-    await handleTodoInput(c, owner, args || "");
-    return true;
-  }
-
-  const lifeKind = lifeCommandOf(cmd);
-  if (lifeKind) {
-    if (!lifeEnabled(c)) {
-      await sendTgText(c, owner, "Module chi tiêu đang tắt (life_enabled).", "system");
-      return true;
-    }
-    if (lifeKind === "expense") await handleExpenseInput(c, owner, args);
-    else if (lifeKind === "transfer") await handleTransferInput(c, owner, args);
-    else if (lifeKind === "wallet") await handleWalletInput(c, owner, args);
-    else if (lifeKind === "stats") await handleStatsInput(c, owner, args);
-    return true;
-  }
-
   return false;
 }
 

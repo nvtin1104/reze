@@ -14,7 +14,7 @@ const MAX_FACT_CHARS = 200;
 const RECALL_ALL = 25;
 const memVecCache = new Map<number, Float32Array>();
 
-/** Slash commands kept out of AI history/memory (handled by action routers). */
+/** Slash noise kept out of AI history/memory (/start is handled; other legacy prefixes are stripped). */
 export const COMMAND_RE = /^\/(start|help|note|todo|checknote|checktodo|copy|coppy|clip|remember|memory|forget|spend|expense|wallet|transfer|topup|stats|chi|vi|nap|thongke|logout)\b/i;
 
 export async function listMemories(c: Ctx): Promise<Memory[]> {

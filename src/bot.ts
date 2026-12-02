@@ -3,20 +3,11 @@ import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/cha
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
 import { describeImage } from "./ai/vision";
+import { dispatchChatAction, stripLegacySlash } from "./chatActions";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
-import {
-  handleExpenseInput,
-  handleTransferInput,
-} from "./life/ai";
-import {
-  lifeEnabled,
-  looksLikeExpenseWrite,
-  looksLikeTransferWrite,
-} from "./life/route";
 import { saveMsg } from "./messages";
 import { downloadTg, ingestFile, Ingested, pickFile, sendTgText, TgMsg } from "./telegram";
-import { handleTodoInput, looksLikeReminder } from "./todoActions";
 import { now } from "./utils";
 
 type Update = {
@@ -97,8 +88,17 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   }
   if (transcript && !text) text = transcript;
 
-  // Photo + question: let the chat model "see" it through a vision description (only when auto_vision is on).
-  if (text && !cmd && ingested?.mime.startsWith("image/") && getS(c, "auto_vision") === "1" && getS(c, "ai_enabled") === "1") {
+  // Only /start remains as a real command (welcome + web login).
+  if (cmd?.cmd === "start") {
+    await handleCommand(c, owner, cmd.cmd, cmd.args);
+    return;
+  }
+
+  // Legacy /chi /todo … → strip prefix and continue as natural chat.
+  if (cmd) text = stripLegacySlash(text) || text;
+
+  // Photo + question/caption: vision description when auto_vision is on.
+  if (text && ingested?.mime.startsWith("image/") && getS(c, "auto_vision") === "1" && getS(c, "ai_enabled") === "1") {
     try {
       const buf = await imageForVision(c, ingested);
       const desc = buf ? (await describeImage(c, buf)).trim() : "";
@@ -107,12 +107,6 @@ export async function handleUpdate(c: Ctx, upd: Update) {
       console.error("vision", e);
       if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
     }
-  }
-
-  // Slash commands: /start, /todo, life (/chi, /nap, /vi, /thongke, …).
-  if (cmd) {
-    const handled = await handleCommand(c, owner, cmd.cmd, cmd.args);
-    if (handled) return;
   }
 
   if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
@@ -131,26 +125,15 @@ export async function handleUpdate(c: Ctx, upd: Update) {
 
   if (!text) return;
 
-  // Action layer: reminders / expense / transfer writes before free-form chat.
+  // Natural-language actions (expense / transfer / todo / wallet / stats) before free chat.
   try {
-    if (looksLikeReminder(text)) {
-      await handleTodoInput(c, owner, text);
-      return;
-    }
-    if (lifeEnabled(c) && looksLikeTransferWrite(text)) {
-      await handleTransferInput(c, owner, text);
-      return;
-    }
-    const photoExpense = Boolean(ingested?.mime.startsWith("image/") && looksLikeExpenseWrite(text));
-    if (lifeEnabled(c) && (looksLikeExpenseWrite(text) || photoExpense)) {
-      await handleExpenseInput(c, owner, text, {
-        fileId: fileRow,
-        fromPhoto: photoExpense,
-      });
-      return;
-    }
+    const acted = await dispatchChatAction(c, owner, text, {
+      fileId: fileRow,
+      hasImage: Boolean(ingested?.mime.startsWith("image/")),
+    });
+    if (acted) return;
   } catch (e) {
-    console.error("action route", e);
+    console.error("chat action", e);
     if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
   }
 
@@ -159,7 +142,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
       const reply = await aiReply(c);
       if (reply) {
         await deliverAiReply(c, owner, reply);
-        await afterReply(c); // already inside waitUntil
+        await afterReply(c);
       }
     } catch (e) {
       console.error("ai", e);

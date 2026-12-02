@@ -6,17 +6,6 @@ import { fmtLocal, parseWhen } from "./timeutil";
 import { createTodo, updateTodo } from "./todos";
 import { now } from "./utils";
 
-/** True when the message looks like a reminder / todo request (not affection like "nhớ anh"). */
-export function looksLikeReminder(text: string): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  if (/^\/todo\b/i.test(t)) return true;
-  if (/\b(?:nhắc(?:\s*việc|\s*lại|\s*em|\s*anh|\s*mình|\s*tôi)?|đặt\s*(?:lịch|nhắc)|hẹn\s*(?:giờ|nhắc)|todo:)\b/i.test(t)) return true;
-  // "nhớ giúp/nhớ làm/nhớ mai ..." but not "nhớ anh/em"
-  if (/\bnhớ\s+(?:giúp|cho|làm|đi|mai|lúc|vào|\d)/i.test(t)) return true;
-  return false;
-}
-
 async function sayTodo(c: Ctx, owner: string, fact: string, fallback: string, kb?: InlineKeyboard) {
   const text = await aiCommandReply(c, fact, fallback, { maxTokens: 280 });
   return sendTgText(c, owner, text, text === fallback ? "system" : "ai", kb);
