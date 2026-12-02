@@ -210,12 +210,16 @@ export async function aiReply(c: Ctx, extraSystem?: string): Promise<string> {
   return stripIcons((out.response ?? "").trim());
 }
 
+/** Temporary kill-switch: bot replies are text-only until voice clone / TTS is ready. */
+export const VOICE_REPLY_DISABLED = true;
+
 /**
  * Deliver an AI reply on Telegram: optional Aura-2 TTS voice + text.
  * Falls back to plain text if TTS fails.
+ * Voice path is currently forced off (`VOICE_REPLY_DISABLED`).
  */
 export async function deliverAiReply(c: Ctx, chat: string, reply: string): Promise<void> {
-  if (getS(c, "reply_as_voice") === "1") {
+  if (!VOICE_REPLY_DISABLED && getS(c, "reply_as_voice") === "1") {
     try {
       const tts = await synthesize(c, reply);
       const alsoText = getS(c, "tts_also_text") !== "0";

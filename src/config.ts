@@ -92,6 +92,8 @@ export async function loadCtx(env: Env): Promise<Ctx> {
       if (v && (!v.startsWith("@cf/") || /melotts/i.test(v))) delete s[k];
     }
     if (/^(ara|eve|sal|rex|leo|melotts)$/i.test((s.tts_voice ?? "").trim())) s.tts_voice = DEFAULTS.tts_voice;
+    // Voice reply flow temporarily disabled — keep setting off even if DB still has "1".
+    s.reply_as_voice = "0";
     return { env, s, dbOk: true };
   } catch {
     return { env, s, dbOk: false };

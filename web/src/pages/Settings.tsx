@@ -109,8 +109,8 @@ function QuickSwitches({ reloadKey }: { reloadKey: number }) {
     ["ai_enabled", "Bật trợ lý AI", "Tự động trả lời tin nhắn trên Web và Telegram"],
     ["rag_enabled", "Trí nhớ ghi chú (RAG Vectorize)", "AI tham khảo ghi chú qua Cloudflare Vectorize"],
     ["auto_transcribe", "Tự chuyển Voice thành chữ", "Whisper ưu tiên tiếng Việt khi language = Tiếng Việt"],
-    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "Aura-2 đọc câu trả lời → gửi audio cho bạn"],
-    ["tts_also_text", "Kèm chữ khi gửi voice", "Gửi caption / tin chữ cùng file audio"],
+    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "Đang tạm tắt — bot chỉ trả lời chữ"],
+    ["tts_also_text", "Kèm chữ khi gửi voice", "Đang tạm tắt cùng flow giọng"],
     ["auto_vision", "Tự mô tả ảnh đính kèm", "Tự phân tích nội dung ảnh khi chat kèm ảnh"],
   ];
 
@@ -242,39 +242,29 @@ function VoiceTrain() {
     <div class="card">
       <h3 style="margin-bottom:4px">Luyện giọng Reze (TTS)</h3>
       <p class="muted">
-        Dùng Deepgram Aura-2 trên Workers AI (thay MeloTTS đã ngừng từ 20/11/2026). Aura-2 hiện chỉ tiếng Anh.
-        Bật “Trả lời bằng giọng Reze” ở tab Tính năng để bot gửi audio khi chat Telegram.
+        Flow giọng đang tạm tắt — bot chỉ trả lời bằng chữ. Sẽ bật lại khi gắn voice clone (MiniMax / khác).
       </p>
       <label>Văn bản (tiếng Anh cho chất lượng tốt nhất)</label>
       <textarea
         rows={4}
+        disabled
         value={text}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
         placeholder="VD: Hey, I missed you… how was work today?"
       />
       <label>Giọng Aura-2</label>
-      <select value={voice} onChange={(e) => setVoice((e.target as HTMLSelectElement).value)}>
+      <select disabled value={voice} onChange={(e) => setVoice((e.target as HTMLSelectElement).value)}>
         {AURA_VOICES.map(([id, label]) => (
           <option key={id} value={id}>{label}</option>
         ))}
       </select>
       <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-        <button class="primary" disabled={busy || !text.trim()} onClick={() => run(false)}>
-          {busy ? "Đang tạo…" : "Nghe thử"}
+        <button class="primary" disabled title="Flow giọng đang tạm tắt">
+          Nghe thử
         </button>
-        <button disabled={busy || !text.trim()} onClick={() => run(true)}>Gửi tới Telegram</button>
-        <button disabled={busy} onClick={async () => {
-          try {
-            await api("/api/settings", { method: "PUT", json: { tts_voice: voice } });
-            setMsg(`Đã đặt giọng mặc định: ${voice}`);
-          } catch (e) { setMsg((e as Error).message); }
-        }}>Đặt làm giọng mặc định</button>
+        <button disabled title="Flow giọng đang tạm tắt">Gửi tới Telegram</button>
+        <button disabled title="Flow giọng đang tạm tắt">Đặt làm giọng mặc định</button>
       </div>
-      {audioUrl && (
-        <p style="margin-top:12px">
-          <audio controls src={audioUrl} style="width:100%" />
-        </p>
-      )}
       {msg && <p class="muted">{msg}</p>}
     </div>
   );

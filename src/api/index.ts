@@ -1,4 +1,5 @@
 import { synthesize } from "../ai/audio";
+import { VOICE_REPLY_DISABLED } from "../ai/chat";
 import { aiErrorText, MODEL_PRESETS } from "../ai/models";
 import { aiReply, aiStream, testReply, Turn } from "../ai/chat";
 import { addMemories, afterReply, clearSummary, deleteMemory, listMemories } from "../ai/memory";
@@ -447,8 +448,11 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
     return json({ ok: true, notes: await reindexAll(c) });
   }
 
-  // Preview / train Reze TTS with arbitrary Vietnamese (or other) text; optionally push to Telegram.
+  // Preview / train Reze TTS; optionally push to Telegram.
   if (p === "/api/tts" && method === "POST") {
+    if (VOICE_REPLY_DISABLED) {
+      return json({ error: "Flow giọng đang tạm tắt. Bot chỉ trả lời bằng chữ." }, 503);
+    }
     const b = (await req.json()) as { text?: string; voice?: string; send_tg?: boolean };
     const text = (b.text ?? "").trim();
     if (!text) return json({ error: "Nhập văn bản để đọc (Aura-2 tốt nhất với tiếng Anh)" }, 400);
