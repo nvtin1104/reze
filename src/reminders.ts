@@ -27,12 +27,8 @@ export async function runReminders(c: Ctx) {
         `Đến giờ nhắc việc #${t.id}: "${t.title}"${when}.${t.body ? ` Chi tiết: ${t.body}` : ""} Hãy nhắc người dùng thật tự nhiên, đúng tính cách của bạn, nêu chính xác #${t.id}, tên việc và giờ (nếu có).`,
         fallback,
       );
-      await sendTgText(c, owner, text, text === fallback ? "system" : "ai", [
-        [
-          { text: "Xong", callback_data: `t:d:${t.id}:o` },
-          { text: "+1 giờ", callback_data: `t:s:${t.id}:o` },
-        ],
-      ]);
+      // Text-only notice; complete/snooze on web (Todos / Today).
+      await sendTgText(c, owner, text, text === fallback ? "system" : "ai");
       for (const a of (await listAttachments(c, "todo", t.id)).slice(0, 3)) {
         await sendStoredFile(c, owner, a.id).catch((e) => console.error("reminder file", e));
       }

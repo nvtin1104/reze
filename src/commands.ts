@@ -1,7 +1,6 @@
 import { handleLoginCallback, handleLoginStart } from "./login";
 import { Ctx } from "./config";
 import { sendTgText, tg } from "./telegram";
-import { handleTodoCallback } from "./todoActions";
 
 /** Splits "/cmd@bot args" into ["cmd", "args"]; null if not a command. */
 export function parseCommand(text: string): { cmd: string; args: string } | null {
@@ -13,7 +12,7 @@ export function parseCommand(text: string): { cmd: string; args: string } | null
  * Only infrastructure:
  * - /start → welcome
  * - /start login_<id> → Telegram web-login
- * All other messages go through natural chat (aiReply).
+ * Everything else is natural chat (aiReply). Todos/expenses are web API only.
  */
 export async function handleCommand(c: Ctx, owner: string, cmd: string, args: string): Promise<boolean> {
   if (cmd === "start") {
@@ -28,7 +27,7 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
   return false;
 }
 
-/** Inline buttons: web-login + reminder Xong/+1h (from cron). */
+/** Inline buttons: web-login approval only. */
 export async function handleCallback(
   c: Ctx,
   cb: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } },
@@ -39,13 +38,6 @@ export async function handleCallback(
   const login = data.match(/^l:([ar]):([A-Za-z0-9]+)$/);
   if (login) {
     const text = await handleLoginCallback(c, login[1], login[2], msg);
-    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
-    return;
-  }
-
-  const todo = data.match(/^t:([ds]):(\d+)/);
-  if (todo) {
-    const text = await handleTodoCallback(c, todo[1] as "d" | "s", Number(todo[2]), msg);
     await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
     return;
   }
