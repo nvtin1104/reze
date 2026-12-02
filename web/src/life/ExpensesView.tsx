@@ -85,7 +85,10 @@ export function ExpensesView({
                       <div class="muted text-xs">{e.code}{e.time ? ` · ${e.time}` : ""}</div>
                     </td>
                     <td class="align-top">
-                      <div class="font-bold">{e.description}</div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-bold">{e.description}</span>
+                        {e.source === "pay_debt" && <span class="tag warn">Trả nợ</span>}
+                      </div>
                       {(e.merchant || e.note || e.receipt_code) && (
                         <div class="muted mt-0.5 text-xs">
                           {[e.merchant, e.receipt_code, e.note].filter(Boolean).join(" · ")}

@@ -1,6 +1,7 @@
 import { Ctx, getS } from "../config";
 import { now, randomToken } from "../utils";
-import { fmtVnd, localNowParts, WalletBalance, WalletTransfer } from "./types";
+import { createExpenses } from "./expenses";
+import { ExpenseRow, fmtVnd, localNowParts, WalletBalance, WalletTransfer } from "./types";
 
 export async function listWalletBalances(c: Ctx): Promise<WalletBalance[]> {
   const { results } = await c.env.DB.prepare("SELECT * FROM v_wallet_balances").all<WalletBalance>();
@@ -262,6 +263,59 @@ export async function deleteTransfer(c: Ctx, id: number): Promise<boolean> {
     await c.env.DB.prepare("UPDATE wallet_transfers SET deleted_ms=? WHERE id=?").bind(ts, id).run();
   }
   return true;
+}
+
+/**
+ * Pay down a BNPL / credit (is_debt) wallet from a cash wallet.
+ * Records an expense on the source wallet (source=pay_debt) and a one-sided
+ * credit transfer into the debt wallet so balances and the expense log stay correct.
+ */
+export async function payDebt(
+  c: Ctx,
+  input: {
+    from_wallet_id: number;
+    to_wallet_id: number;
+    amount: number;
+    date?: string;
+    note?: string;
+  },
+): Promise<{ expense: ExpenseRow; transfers: WalletTransfer[]; wallets: WalletBalance[] }> {
+  const amt = Math.round(Math.abs(input.amount));
+  if (!amt) throw new Error("Số tiền phải lớn hơn 0");
+  if (input.from_wallet_id === input.to_wallet_id) throw new Error("Ví nguồn và ví nợ phải khác nhau");
+
+  const fromW = await getWalletById(c, input.from_wallet_id);
+  if (!fromW) throw new Error("Không tìm thấy ví nguồn");
+  if (fromW.is_debt) throw new Error("Ví nguồn phải là ví thường (không phải trả sau)");
+
+  const toW = await getWalletById(c, input.to_wallet_id);
+  if (!toW) throw new Error("Không tìm thấy ví nợ");
+  if (!toW.is_debt) throw new Error("Ví đích phải là ví trả sau / ghi nợ");
+
+  const date = input.date || localNowParts(c).date;
+  const note = (input.note ?? "").trim() || `Trả nợ ${toW.name}`;
+
+  const [expense] = await createExpenses(c, [{
+    date,
+    category: "Trả nợ",
+    description: `Trả nợ ${toW.name}`,
+    amount: amt,
+    wallet_id: fromW.id,
+    merchant: toW.name,
+    source: "pay_debt",
+    note,
+  }]);
+  if (!expense) throw new Error("Không tạo được khoản chi trả nợ");
+
+  const { transfers, wallets } = await recordTransfer(c, {
+    date,
+    from_wallet_id: null,
+    to_wallet_id: toW.id,
+    amount: amt,
+    note,
+  });
+
+  return { expense, transfers, wallets };
 }
 
 /** Format concise wallet summary lines (no icon text). */

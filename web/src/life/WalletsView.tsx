@@ -17,7 +17,7 @@ export function WalletsView({
   const debtWallets = wallets.filter((w) => w.is_debt);
 
   const [tr, setTr] = useState({
-    mode: "transfer" as "transfer" | "income" | "withdraw",
+    mode: "transfer" as "transfer" | "income" | "withdraw" | "pay_debt",
     from_wallet_id: String(normalWallets[0]?.id || wallets[0]?.id || ""),
     to_wallet_id: String(normalWallets[1]?.id || wallets[0]?.id || ""),
     amount: "",
@@ -124,9 +124,9 @@ export function WalletsView({
   };
 
   const prefillPayDebt = (debtWallet: Wallet) => {
-    const source = normalWallets[0] || wallets.find((w) => w.id !== debtWallet.id);
+    const source = normalWallets[0] || wallets.find((w) => w.id !== debtWallet.id && !w.is_debt);
     setTr({
-      mode: "transfer",
+      mode: "pay_debt",
       from_wallet_id: String(source?.id || ""),
       to_wallet_id: String(debtWallet.id),
       amount: String(Math.abs(debtWallet.current_balance)),
@@ -136,23 +136,60 @@ export function WalletsView({
     transferFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
+  const setTransferMode = (mode: typeof tr.mode) => {
+    if (mode === "pay_debt") {
+      const debt = debtWallets[0];
+      setTr((x) => ({
+        ...x,
+        mode,
+        from_wallet_id: String(normalWallets[0]?.id || x.from_wallet_id),
+        to_wallet_id: String(debt?.id || x.to_wallet_id),
+      }));
+      return;
+    }
+    setTr((x) => ({ ...x, mode }));
+  };
+
   const submitTransfer = async (ev: Event) => {
     ev.preventDefault();
     const amt = Number(tr.amount.replace(/[.,\s]/g, "")) || 0;
     if (amt <= 0) { setErr("Nhập số tiền lớn hơn 0."); return; }
+    if (tr.mode === "pay_debt") {
+      if (!tr.from_wallet_id || !tr.to_wallet_id) {
+        setErr("Chọn ví nguồn và ví trả sau.");
+        return;
+      }
+      if (!debtWallets.length) {
+        setErr("Chưa có ví trả sau. Thêm ví loại Ghi nợ trước.");
+        return;
+      }
+    }
     setBusy(true);
     setErr("");
     try {
-      await api("/api/life/transfers", {
-        method: "POST",
-        json: {
-          date: tr.date,
-          from_wallet_id: tr.mode === "income" ? null : Number(tr.from_wallet_id),
-          to_wallet_id: tr.mode === "withdraw" ? null : Number(tr.to_wallet_id),
-          amount: amt,
-          note: tr.note.trim(),
-        },
-      });
+      if (tr.mode === "pay_debt") {
+        await api("/api/life/pay-debt", {
+          method: "POST",
+          json: {
+            date: tr.date,
+            from_wallet_id: Number(tr.from_wallet_id),
+            to_wallet_id: Number(tr.to_wallet_id),
+            amount: amt,
+            note: tr.note.trim(),
+          },
+        });
+      } else {
+        await api("/api/life/transfers", {
+          method: "POST",
+          json: {
+            date: tr.date,
+            from_wallet_id: tr.mode === "income" ? null : Number(tr.from_wallet_id),
+            to_wallet_id: tr.mode === "withdraw" ? null : Number(tr.to_wallet_id),
+            amount: amt,
+            note: tr.note.trim(),
+          },
+        });
+      }
       setTr((x) => ({ ...x, amount: "", note: "" }));
       onRefresh();
     } catch (e) {
@@ -312,29 +349,45 @@ export function WalletsView({
 
       <form ref={transferFormRef} class="life-card p-3.5 sm:p-4" onSubmit={submitTransfer}>
         <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="m-0 text-sm">Ghi Nạp / Thu nhập / Trả nợ / Chuyển ví</h3>
+          <h3 class="m-0 text-sm">
+            {tr.mode === "pay_debt" ? "Trả nợ ví / thẻ trả sau" : "Ghi Nạp / Thu nhập / Chuyển ví"}
+          </h3>
           <div class="life-seg">
-            {([["transfer", "Chuyển / Trả nợ"], ["income", "Thu nhập / Nạp"], ["withdraw", "Rút ra"]] as const).map(([k, lbl]) => (
-              <button key={k} type="button" class={tr.mode === k ? "on" : ""} onClick={() => setTr({ ...tr, mode: k })}>{lbl}</button>
+            {([["transfer", "Chuyển"], ["income", "Thu nhập / Nạp"], ["withdraw", "Rút ra"], ["pay_debt", "Trả nợ"]] as const).map(([k, lbl]) => (
+              <button key={k} type="button" class={tr.mode === k ? "on" : ""} onClick={() => setTransferMode(k)}>{lbl}</button>
             ))}
           </div>
         </div>
+        {tr.mode === "pay_debt" && (
+          <div class="muted mb-2 text-[11px]">
+            Trừ tiền ví thường (có log chi tiêu) và giảm nợ ví trả sau. Không tính lại vào ngân sách tháng.
+          </div>
+        )}
         {err && <div class="err mb-2">{err}</div>}
         <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           {tr.mode !== "income" && (
             <div>
-              <label>Từ ví</label>
+              <label>{tr.mode === "pay_debt" ? "Trả từ ví *" : "Từ ví"}</label>
               <select value={tr.from_wallet_id} onChange={(e) => setTr({ ...tr, from_wallet_id: (e.target as HTMLSelectElement).value })}>
-                {wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                {(tr.mode === "pay_debt" ? normalWallets : wallets).map((w) => (
+                  <option key={w.id} value={w.id}>{w.name}</option>
+                ))}
               </select>
             </div>
           )}
           {tr.mode !== "withdraw" && (
             <div>
-              <label>Vào ví</label>
+              <label>{tr.mode === "pay_debt" ? "Ví trả sau *" : "Vào ví"}</label>
               <select value={tr.to_wallet_id} onChange={(e) => setTr({ ...tr, to_wallet_id: (e.target as HTMLSelectElement).value })}>
-                {wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                {(tr.mode === "pay_debt" ? debtWallets : wallets).map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}{w.is_debt ? ` (${vnd(w.current_balance)})` : ""}
+                  </option>
+                ))}
               </select>
+              {tr.mode === "pay_debt" && !debtWallets.length && (
+                <div class="err mt-1 text-[11px]">Chưa có ví trả sau — thêm ví loại Ghi nợ ở trên.</div>
+              )}
             </div>
           )}
           <div>
@@ -347,12 +400,16 @@ export function WalletsView({
           </div>
           <div>
             <label>Ghi chú</label>
-            <input placeholder="Vd: nhận lương, trả nợ VTS..." value={tr.note} onInput={(e) => setTr({ ...tr, note: (e.target as HTMLInputElement).value })} />
+            <input
+              placeholder={tr.mode === "pay_debt" ? "Vd: trả hết kỳ VTS..." : "Vd: nhận lương, chuyển CK..."}
+              value={tr.note}
+              onInput={(e) => setTr({ ...tr, note: (e.target as HTMLInputElement).value })}
+            />
           </div>
         </div>
         <div class="mt-2.5 flex justify-end">
-          <button type="submit" disabled={busy} class="primary" style="padding:6px 12px;font-size:13px">
-            <Icon name="check" size={14} /> {busy ? "Đang ghi..." : "Ghi giao dịch ví"}
+          <button type="submit" disabled={busy || (tr.mode === "pay_debt" && !debtWallets.length)} class="primary" style="padding:6px 12px;font-size:13px">
+            <Icon name="check" size={14} /> {busy ? "Đang ghi..." : tr.mode === "pay_debt" ? "Ghi trả nợ" : "Ghi giao dịch ví"}
           </button>
         </div>
       </form>

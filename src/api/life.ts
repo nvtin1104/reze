@@ -8,6 +8,7 @@ import {
   deleteWallet,
   listTransfers,
   listWalletBalances,
+  payDebt,
   reconcileWallet,
   recordTransfer,
   resolveWallet,
@@ -104,6 +105,29 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
       note: b.note,
     });
     return json({ ok: true, ...r });
+  }
+  if (p === "/api/life/pay-debt" && method === "POST") {
+    const b = (await req.json()) as {
+      from_wallet_id?: number;
+      to_wallet_id?: number;
+      amount?: number;
+      date?: string;
+      note?: string;
+    };
+    if (!(Number(b.amount) > 0)) return json({ error: "Số tiền không hợp lệ" }, 400);
+    if (!b.from_wallet_id || !b.to_wallet_id) return json({ error: "Cần ví nguồn và ví trả sau" }, 400);
+    try {
+      const r = await payDebt(c, {
+        from_wallet_id: Number(b.from_wallet_id),
+        to_wallet_id: Number(b.to_wallet_id),
+        amount: Number(b.amount),
+        date: b.date,
+        note: b.note,
+      });
+      return json({ ok: true, ...r });
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
   }
   const tm = p.match(/^\/api\/life\/transfers\/(\d+)$/);
   if (tm && method === "DELETE") {

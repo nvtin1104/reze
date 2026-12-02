@@ -3,8 +3,14 @@ import { Ctx, DEFAULTS, getS } from "../config";
 /** One model per task. Each is a setting (editable on the web) with a best-default. */
 export type ModelKind = "chat" | "vision" | "audio" | "parse" | "embed" | "tts";
 
-export const modelFor = (c: Ctx, kind: ModelKind): string =>
-  getS(c, `model_${kind}`).trim() || getS(c, "model_chat") || DEFAULTS[`model_${kind}`] || DEFAULTS.model_chat;
+/** Provider / non-Workers-AI ids (need AI Gateway Unified Billing). Force free @cf defaults instead. */
+const isProviderModel = (id: string) => Boolean(id) && !id.startsWith("@cf/");
+
+export const modelFor = (c: Ctx, kind: ModelKind): string => {
+  const raw = getS(c, `model_${kind}`).trim() || getS(c, "model_chat") || DEFAULTS[`model_${kind}`] || DEFAULTS.model_chat;
+  if (isProviderModel(raw)) return DEFAULTS[`model_${kind}`] || DEFAULTS.model_chat;
+  return raw;
+};
 
 /** Labeled presets shown in Settings → Model AI (value, label). First = recommended default. */
 export const MODEL_PRESETS: Record<`model_${ModelKind}`, [string, string][]> = {
@@ -29,8 +35,7 @@ export const MODEL_PRESETS: Record<`model_${ModelKind}`, [string, string][]> = {
     ["@cf/baai/bge-base-en-v1.5", "BGE base EN — chỉ tiếng Anh"],
   ],
   model_tts: [
-    ["xai/grok-tts", "Grok TTS — tiếng Việt tốt (mặc định)"],
-    ["@cf/myshell-ai/melotts", "MeloTTS — chủ yếu tiếng Anh"],
+    ["@cf/myshell-ai/melotts", "MeloTTS — miễn phí Workers AI (mặc định)"],
   ],
 };
 
@@ -38,5 +43,13 @@ export const MODEL_PRESETS: Record<`model_${ModelKind}`, [string, string][]> = {
 export const isQuotaError = (e: unknown) => /4006|daily free allocation|neurons/i.test(String((e as Error)?.message ?? e));
 export const QUOTA_MSG = "Hết lượt AI miễn phí hôm nay. Bot sẽ trả lời lại sau 7h sáng (00:00 UTC).";
 
+/** Legacy: third-party models via AI Gateway Unified Billing (no longer selectable in UI). */
+export const isBillingError = (e: unknown) =>
+  /2021|insufficient unified billing|unified billing credits|add additional credits/i.test(String((e as Error)?.message ?? e));
+export const BILLING_MSG =
+  "Hết credit AI Gateway (model nhà cung cấp). Bot đã chuyển sang model Workers AI miễn phí (@cf/…). Thử lại; nếu vẫn lỗi, reset Model AI về mặc định trong Cài đặt.";
+
 export const aiErrorText = (e: unknown) =>
-  isQuotaError(e) ? QUOTA_MSG : "Không thể kết nối Workers AI: " + String((e as Error)?.message ?? e);
+  isQuotaError(e) ? QUOTA_MSG
+  : isBillingError(e) ? BILLING_MSG
+  : "Không thể kết nối Workers AI: " + String((e as Error)?.message ?? e);

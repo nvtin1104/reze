@@ -211,7 +211,7 @@ export async function aiReply(c: Ctx, extraSystem?: string): Promise<string> {
 }
 
 /**
- * Deliver an AI reply on Telegram: optional Grok TTS voice (Vietnamese) + text.
+ * Deliver an AI reply on Telegram: optional MeloTTS voice + text.
  * Falls back to plain text if TTS fails.
  */
 export async function deliverAiReply(c: Ctx, chat: string, reply: string): Promise<void> {

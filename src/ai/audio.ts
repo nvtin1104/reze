@@ -5,7 +5,10 @@ import { modelFor } from "./models";
 export const MAX_AUDIO = 10 * 1024 * 1024;
 export const MAX_TTS_CHARS = 1500;
 
-/** Map UI language setting → BCP-47 / Whisper / Grok code. */
+/** Cloudflare-hosted TTS (Workers AI neurons / free tier). */
+export const TTS_HOSTED = "@cf/myshell-ai/melotts";
+
+/** Map UI language setting → BCP-47 / Whisper code. */
 export function speechLang(c: Ctx): string {
   const lang = getS(c, "language").trim().toLowerCase();
   if (!lang || lang.includes("việt") || lang.includes("viet") || lang === "vi" || lang.startsWith("vi-")) return "vi";
@@ -13,7 +16,6 @@ export function speechLang(c: Ctx): string {
   if (lang.includes("中") || lang.includes("chinese") || lang === "zh" || lang.startsWith("zh")) return "zh";
   if (lang.includes("日本") || lang.includes("japanese") || lang === "ja") return "ja";
   if (lang.includes("한국") || lang.includes("korean") || lang === "ko") return "ko";
-  // Free-form "Tiếng Việt" / ISO codes
   const iso = lang.match(/\b([a-z]{2})(?:-[a-z]{2})?\b/);
   return iso?.[1] ?? "vi";
 }
@@ -29,7 +31,7 @@ export async function transcribe(c: Ctx, bytes: ArrayBuffer): Promise<string> {
   return (out.text ?? "").trim();
 }
 
-export type TtsResult = { bytes: ArrayBuffer; mime: string; voice: string; lang: string };
+export type TtsResult = { bytes: ArrayBuffer; mime: string; voice: string; lang: string; model: string };
 
 function fromBase64(b64: string): ArrayBuffer {
   const bin = atob(b64);
@@ -59,33 +61,19 @@ async function decodeTtsOutput(out: unknown): Promise<{ bytes: ArrayBuffer; mime
 }
 
 /**
- * Text → speech for Reze. Uses Grok TTS with Vietnamese by default.
- * `voice` falls back to setting `tts_voice` (ara = ấm, hợp persona).
+ * Text → speech for Reze via Cloudflare MeloTTS (free Workers AI neurons).
+ * Provider models (xai/grok-tts, …) are ignored — they need AI Gateway credits.
  */
 export async function synthesize(
   c: Ctx,
   text: string,
-  opts?: { voice?: string; lang?: string },
+  _opts?: { voice?: string; lang?: string },
 ): Promise<TtsResult> {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, MAX_TTS_CHARS);
   if (!clean) throw new Error("Không có văn bản để đọc");
-  const lang = opts?.lang || speechLang(c);
-  const voice = (opts?.voice || getS(c, "tts_voice") || "ara").trim().toLowerCase() || "ara";
-  const model = modelFor(c, "tts");
-
-  let raw: unknown;
-  if (model.includes("melotts")) {
-    raw = await c.env.AI.run(model as any, { prompt: clean, lang: lang === "vi" ? "en" : lang } as any);
-  } else {
-    // xai/grok-tts — supports vi natively
-    raw = await c.env.AI.run(model as any, {
-      text: clean,
-      language: lang,
-      voice_id: voice,
-      text_normalization: true,
-      output_format: { codec: "mp3", sample_rate: 24000, bit_rate: 128000 },
-    } as any);
-  }
+  // Always use hosted MeloTTS — ignore legacy settings like xai/grok-tts.
+  const model = TTS_HOSTED;
+  const raw = await c.env.AI.run(model as any, { prompt: clean, lang: "en" } as any);
   const decoded = await decodeTtsOutput(raw);
-  return { ...decoded, voice, lang };
+  return { ...decoded, voice: "melotts", lang: "en", model };
 }

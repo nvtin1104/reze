@@ -42,20 +42,22 @@ export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSum
   for (let i = 0; i < 6; i++) { months6.unshift(cur); cur = prevMonth(cur); }
   const minMonth = months6[0];
 
+  // Exclude pay_debt repayments from spend stats — original BNPL purchases already counted.
+  const notPayDebt = "AND IFNULL(source,'') != 'pay_debt'";
   const [todayExp, monthExp, prevExp, catThis, catPrev, dailyRows, trendRows, wallets] = await Promise.all([
-    db.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM expenses WHERE deleted_ms IS NULL AND date=?")
+    db.prepare(`SELECT COALESCE(SUM(amount),0) AS s FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND date=?`)
       .bind(loc.date).first<{ s: number }>(),
-    db.prepare("SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)=?")
+    db.prepare(`SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)=?`)
       .bind(month).first<{ s: number; n: number }>(),
-    db.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)=?")
+    db.prepare(`SELECT COALESCE(SUM(amount),0) AS s FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)=?`)
       .bind(prev).first<{ s: number }>(),
-    db.prepare("SELECT category, SUM(amount) AS s, COUNT(*) AS n FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)=? GROUP BY category")
+    db.prepare(`SELECT category, SUM(amount) AS s, COUNT(*) AS n FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)=? GROUP BY category`)
       .bind(month).all<{ category: string; s: number; n: number }>(),
-    db.prepare("SELECT category, SUM(amount) AS s FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)=? GROUP BY category")
+    db.prepare(`SELECT category, SUM(amount) AS s FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)=? GROUP BY category`)
       .bind(prev).all<{ category: string; s: number }>(),
-    db.prepare("SELECT date, SUM(amount) AS amount FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)=? GROUP BY date ORDER BY date ASC")
+    db.prepare(`SELECT date, SUM(amount) AS amount FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)=? GROUP BY date ORDER BY date ASC`)
       .bind(month).all<DailyPoint>(),
-    db.prepare("SELECT substr(date,1,7) AS month, SUM(amount) AS amount FROM expenses WHERE deleted_ms IS NULL AND substr(date,1,7)>=? AND substr(date,1,7)<=? GROUP BY substr(date,1,7) ORDER BY month ASC")
+    db.prepare(`SELECT substr(date,1,7) AS month, SUM(amount) AS amount FROM expenses WHERE deleted_ms IS NULL ${notPayDebt} AND substr(date,1,7)>=? AND substr(date,1,7)<=? GROUP BY substr(date,1,7) ORDER BY month ASC`)
       .bind(minMonth, month).all<MonthlyPoint>(),
     listWalletBalances(c),
   ]);

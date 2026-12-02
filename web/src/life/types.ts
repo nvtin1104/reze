@@ -83,6 +83,7 @@ export const CAT_COLORS: Record<string, string> = {
   "Học tập": "#2D8A6B",
   "Công việc": "#482F69",
   "Gia đình & Quà": "#B45399",
+  "Trả nợ": "#64748B",
   "Khác": "#857F94",
 };
 

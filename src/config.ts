@@ -44,7 +44,8 @@ export const DEFAULTS: Record<string, string> = {
   model_audio: "@cf/openai/whisper-large-v3-turbo",
   model_parse: "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
   model_embed: "@cf/baai/bge-m3",
-  model_tts: "xai/grok-tts",
+  // MeloTTS — Cloudflare-hosted Workers AI (neurons / free tier).
+  model_tts: "@cf/myshell-ai/melotts",
   system_prompt: DEFAULT_PROMPT,
   bot_name: "Reze",
   user_name: "Tín",
@@ -62,8 +63,8 @@ export const DEFAULTS: Record<string, string> = {
   max_tokens: "550",
   auto_transcribe: "1", // voice messages -> text with the audio model
   auto_vision: "0", // describe attached photos when chatting
-  reply_as_voice: "0", // AI replies on Telegram as audio (Grok TTS, Vietnamese)
-  tts_voice: "ara", // eve | ara | rex | sal | leo — ara = ấm, hợp Reze
+  reply_as_voice: "0", // AI replies on Telegram as audio (TTS)
+  tts_voice: "ara", // legacy; MeloTTS ignores voice_id
   tts_also_text: "1", // also send text caption alongside voice
   rag_enabled: "1",
   rag_top_k: "4",
@@ -84,6 +85,11 @@ export async function loadCtx(env: Env): Promise<Ctx> {
     for (const r of results) s[r.key] = r.value;
     // Legacy single-model key
     if (!s.model_chat && s.model) s.model_chat = s.model;
+    // Drop provider models (need AI Gateway credits) — keep Workers AI @cf/* only.
+    for (const k of ["model_chat", "model_vision", "model_audio", "model_parse", "model_embed", "model_tts", "model"] as const) {
+      const v = (s[k] ?? "").trim();
+      if (v && !v.startsWith("@cf/")) delete s[k];
+    }
     return { env, s, dbOk: true };
   } catch {
     return { env, s, dbOk: false };

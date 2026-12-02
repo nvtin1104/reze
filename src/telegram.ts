@@ -38,7 +38,7 @@ export async function sendTgText(
 }
 
 /**
- * Send MP3/OGG audio via Telegram `sendAudio` (works for Grok TTS MP3).
+ * Send MP3/OGG audio via Telegram `sendAudio` (MeloTTS / Workers AI MP3).
  * Records the caption/text in history so web chat still shows the reply.
  */
 export async function sendTgAudio(

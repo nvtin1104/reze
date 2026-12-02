@@ -13,6 +13,7 @@ export const EXPENSE_CATEGORIES = [
   "Học tập",
   "Công việc",
   "Gia đình & Quà",
+  "Trả nợ",
   "Khác",
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];

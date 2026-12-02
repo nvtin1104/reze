@@ -34,8 +34,7 @@ const MODEL_OPTIONS: Record<string, [string, string][]> = {
     ["@cf/baai/bge-base-en-v1.5", "BGE base EN — chỉ tiếng Anh"],
   ],
   model_tts: [
-    ["xai/grok-tts", "Grok TTS — tiếng Việt tốt"],
-    ["@cf/myshell-ai/melotts", "MeloTTS — chủ yếu tiếng Anh"],
+    ["@cf/myshell-ai/melotts", "MeloTTS — miễn phí Workers AI"],
   ],
 };
 
@@ -103,7 +102,7 @@ function QuickSwitches({ reloadKey }: { reloadKey: number }) {
     ["ai_enabled", "Bật trợ lý AI", "Tự động trả lời tin nhắn trên Web và Telegram"],
     ["rag_enabled", "Trí nhớ ghi chú (RAG Vectorize)", "AI tham khảo ghi chú qua Cloudflare Vectorize"],
     ["auto_transcribe", "Tự chuyển Voice thành chữ", "Whisper ưu tiên tiếng Việt khi language = Tiếng Việt"],
-    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "Grok TTS đọc câu trả lời → gửi audio cho bạn"],
+    ["reply_as_voice", "Trả lời bằng giọng Reze (Telegram)", "MeloTTS đọc câu trả lời → gửi audio cho bạn"],
     ["tts_also_text", "Kèm chữ khi gửi voice", "Gửi caption / tin chữ cùng file audio"],
     ["auto_vision", "Tự mô tả ảnh đính kèm", "Tự phân tích nội dung ảnh khi chat kèm ảnh"],
   ];
@@ -235,7 +234,10 @@ function VoiceTrain() {
   return (
     <div class="card">
       <h3 style="margin-bottom:4px">Luyện giọng Reze (TTS)</h3>
-      <p class="muted">Nhập bất kỳ văn bản tiếng Việt — Grok TTS đọc bằng giọng đã chọn. Bật “Trả lời bằng giọng Reze” ở tab Tính năng để bot gửi audio khi chat Telegram.</p>
+      <p class="muted">
+        Dùng MeloTTS trên Workers AI (miễn phí neurons). MeloTTS chủ yếu tiếng Anh.
+        Bật “Trả lời bằng giọng Reze” ở tab Tính năng để bot gửi audio khi chat Telegram.
+      </p>
       <label>Văn bản tiếng Việt</label>
       <textarea
         rows={4}
