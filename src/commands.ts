@@ -1,6 +1,5 @@
 import { handleLoginCallback, handleLoginStart } from "./login";
 import { Ctx } from "./config";
-import { handleLifeCallback } from "./life/ai";
 import { sendTgText, tg } from "./telegram";
 import { handleTodoCallback } from "./todoActions";
 
@@ -11,11 +10,10 @@ export function parseCommand(text: string): { cmd: string; args: string } | null
 }
 
 /**
- * Only infrastructure command remains:
- * - /start → welcome after owner link
- * - /start login_<id> → Telegram web-login approval
- *
- * Chi tiêu / nhắc việc / ví đều đi qua chat tự nhiên (classify → action).
+ * Only infrastructure:
+ * - /start → welcome
+ * - /start login_<id> → Telegram web-login
+ * All other messages go through natural chat (aiReply).
  */
 export async function handleCommand(c: Ctx, owner: string, cmd: string, args: string): Promise<boolean> {
   if (cmd === "start") {
@@ -24,18 +22,13 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
       await handleLoginStart(c, lm[1]);
       return true;
     }
-    await sendTgText(
-      c,
-      owner,
-      "Chào anh. Em ở đây — cứ nhắn tự nhiên: ghi chi, nhắc việc, xem ví… không cần gõ lệnh.",
-      "system",
-    );
+    await sendTgText(c, owner, "Chào anh. Em ở đây, cứ nhắn bình thường là được.", "system");
     return true;
   }
   return false;
 }
 
-/** Inline-button presses: login, life confirmations, todo reminder actions. */
+/** Inline buttons: web-login + reminder Xong/+1h (from cron). */
 export async function handleCallback(
   c: Ctx,
   cb: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } },
@@ -46,14 +39,6 @@ export async function handleCallback(
   const login = data.match(/^l:([ar]):([A-Za-z0-9]+)$/);
   if (login) {
     const text = await handleLoginCallback(c, login[1], login[2], msg);
-    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
-    return;
-  }
-
-  const life = data.match(/^lfe:(ok|force|no):([A-Za-z0-9]+)$/);
-  if (life) {
-    const owner = String(cb.message?.chat.id ?? "");
-    const text = await handleLifeCallback(c, owner, life[1], life[2], msg);
     await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
     return;
   }

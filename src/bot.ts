@@ -3,7 +3,6 @@ import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/cha
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
 import { describeImage } from "./ai/vision";
-import { dispatchChatAction, stripLegacySlash } from "./chatActions";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
 import { saveMsg } from "./messages";
@@ -88,17 +87,14 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   }
   if (transcript && !text) text = transcript;
 
-  // Only /start remains as a real command (welcome + web login).
+  // Only /start (welcome + web login). Everything else is natural chat.
   if (cmd?.cmd === "start") {
     await handleCommand(c, owner, cmd.cmd, cmd.args);
     return;
   }
 
-  // Legacy /chi /todo … → strip prefix and continue as natural chat.
-  if (cmd) text = stripLegacySlash(text) || text;
-
-  // Photo + question/caption: vision description when auto_vision is on.
-  if (text && ingested?.mime.startsWith("image/") && getS(c, "auto_vision") === "1" && getS(c, "ai_enabled") === "1") {
+  // Photo + caption: vision description when auto_vision is on.
+  if (text && !cmd && ingested?.mime.startsWith("image/") && getS(c, "auto_vision") === "1" && getS(c, "ai_enabled") === "1") {
     try {
       const buf = await imageForVision(c, ingested);
       const desc = buf ? (await describeImage(c, buf)).trim() : "";
@@ -123,21 +119,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     return;
   }
 
-  if (!text) return;
-
-  // Natural-language actions (expense / transfer / todo / wallet / stats) before free chat.
-  try {
-    const acted = await dispatchChatAction(c, owner, text, {
-      fileId: fileRow,
-      hasImage: Boolean(ingested?.mime.startsWith("image/")),
-    });
-    if (acted) return;
-  } catch (e) {
-    console.error("chat action", e);
-    if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
-  }
-
-  if (getS(c, "ai_enabled") === "1") {
+  if (text && getS(c, "ai_enabled") === "1") {
     try {
       const reply = await aiReply(c);
       if (reply) {

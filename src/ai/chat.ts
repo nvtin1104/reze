@@ -74,8 +74,9 @@ export function systemPrompt(c: Ctx): string {
   parts.push(profile(c, you));
   parts.push(`Bây giờ là ${fmtLocalFull(now(), tzOffset(c))} (UTC${tzOffset(c) >= 0 ? "+" : ""}${tzOffset(c)}).`);
   parts.push(
-    "LƯU Ý TRUNG THỰC: Trong lượt chat tự do này bạn CHỈ trò chuyện — không tự tạo/sửa/xóa lời nhắc, ghi chú hay chi tiêu trong DB. " +
-      "Hệ thống đã tự tách các tin ghi chi/nhắc việc/chuyển ví trước khi tới bạn; nếu tin này tới được đây thì chỉ cần trả lời, tuyệt đối không bịa rằng đã lưu. Không bịa số liệu tiền bạc hay nội dung ghi chú.",
+    "LƯU Ý TRUNG THỰC: Bạn chỉ trò chuyện. Không tạo/sửa/xóa lời nhắc, ghi chú hay chi tiêu trong cơ sở dữ liệu. " +
+      "Tuyệt đối không bịa rằng đã lưu/đã tạo gì đó. Không bịa số liệu tiền bạc hay nội dung ghi chú. " +
+      "Chi tiêu và việc làm được quản lý trên web; nếu được hỏi về sổ chi tiêu thì chỉ dùng số liệu ngữ cảnh có sẵn.",
   );
   return parts.filter(Boolean).join("\n\n");
 }
