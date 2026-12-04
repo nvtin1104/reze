@@ -82,13 +82,21 @@ export type ActionOutcome = {
 
 type PendingPayload = { exp: number; action: BotAction; summary: string };
 
+/** Normalize common VN typos before matching manage phrases. */
+function normalizeManageText(text: string): string {
+  return text
+    .trim()
+    .replace(/\bchuyền\b/gi, "chuyển")
+    .replace(/\bngan\s*hang\b/gi, "ngân hàng");
+}
+
 /** Heuristic: does this message look like a manage/mutate request (or confirm/cancel)? */
 export function looksLikeManage(text: string): boolean {
-  const t = text.trim();
+  const t = normalizeManageText(text);
   if (!t || t.length > 2000) return false;
   if (CONFIRM_RE.test(t) || CANCEL_RE.test(t)) return true;
   if (MANAGE_RE.test(t)) return true;
-  if (AMOUNT_RE.test(t) && /(ví|tiền|mặt|momo|chi|nạp|thêm|rút|chuyển)/i.test(t)) return true;
+  if (AMOUNT_RE.test(t) && /(ví|tiền|mặt|momo|chi|nạp|thêm|rút|chuyển|ngân\s*hàng|bank)/i.test(t)) return true;
   return false;
 }
 
@@ -143,6 +151,14 @@ function amountToken(rest: string): string | null {
   return m?.[0] ?? null;
 }
 
+function cleanWalletName(raw: string): string {
+  return raw
+    .replace(/\s+giúp.*$/i, "")
+    .replace(/^(?:ví\s+)/i, "")
+    .replace(/\s*\d+(?:[.,]\d+)?\s*(?:k|tr|đ|nghìn|ngàn)?$/i, "")
+    .trim();
+}
+
 function guessCategory(desc: string): string {
   const d = desc.toLowerCase();
   if (/phở|cơm|bún|ăn|cafe|cà\s*phê|trà|ăn\s*sáng|lunch|dinner|đồ\s*ăn/.test(d)) return "Ăn uống";
@@ -158,15 +174,15 @@ function guessCategory(desc: string): string {
 
 /** Fast path for common Vietnamese money / task phrases (no LLM). */
 export function heuristicActions(text: string): BotAction[] {
-  const t = text.trim();
+  const t = normalizeManageText(text);
   if (CONFIRM_RE.test(t)) return [{ type: "confirm.execute" }];
   if (CANCEL_RE.test(t)) return [{ type: "confirm.cancel" }];
 
-  // Topup: "thêm/nạp/cộng 500k vào tiền mặt"
+  // Topup: "thêm/nạp/cộng 500k vào tiền mặt" (not a transfer)
   const topup = t.match(
-    /(?:thêm|nạp|cộng|cho)\s+(.+?)\s+(?:vào|vô)\s+(?:ví\s+)?(.+?)(?:\s+giúp.*)?$/i,
+    /(?:thêm|nạp|cộng)\s+(.+?)\s+(?:vào|vô)\s+(?:ví\s+)?(.+?)(?:\s+giúp.*)?$/i,
   );
-  if (topup && !/(chi|tiêu|mua)\b/i.test(t)) {
+  if (topup && !/(chi|tiêu|mua|chuyển)\b/i.test(t)) {
     const amount = parseVnd(topup[1].trim()) ?? extractAmount(topup[1]);
     if (amount && amount > 0) {
       return [{ type: "wallet.topup", amount, wallet: topup[2].replace(/giúp.*$/i, "").trim() }];
@@ -182,12 +198,44 @@ export function heuristicActions(text: string): BotAction[] {
     }
   }
 
-  // Transfer: "chuyển 100k từ tiền mặt sang momo"
-  const xfer = t.match(/chuyển\s+(.+?)\s+từ\s+(.+?)\s+(?:sang|qua|đến|tới)\s+(.+)$/i);
-  if (xfer) {
-    const amount = parseVnd(xfer[1].trim()) ?? extractAmount(xfer[1]);
+  // Transfer variants:
+  // "chuyển 100k từ tiền mặt sang momo"
+  // "chuyền 100k vào ngân hàng từ tiền mặt"
+  // "chuyển 100k vào ngân hàng"
+  const xferFromTo = t.match(/chuyển\s+(.+?)\s+từ\s+(.+?)\s+(?:sang|qua|đến|tới|vào|vô)\s+(.+)$/i);
+  if (xferFromTo) {
+    const amount = parseVnd(xferFromTo[1].trim()) ?? extractAmount(xferFromTo[1]);
     if (amount && amount > 0) {
-      return [{ type: "wallet.transfer", amount, from: xfer[2].trim(), to: xfer[3].trim() }];
+      return [{
+        type: "wallet.transfer",
+        amount,
+        from: cleanWalletName(xferFromTo[2]),
+        to: cleanWalletName(xferFromTo[3]),
+      }];
+    }
+  }
+  const xferToFrom = t.match(/chuyển\s+(.+?)\s+(?:sang|qua|đến|tới|vào|vô)\s+(.+?)\s+từ\s+(.+)$/i);
+  if (xferToFrom) {
+    const amount = parseVnd(xferToFrom[1].trim()) ?? extractAmount(xferToFrom[1]);
+    if (amount && amount > 0) {
+      return [{
+        type: "wallet.transfer",
+        amount,
+        to: cleanWalletName(xferToFrom[2]),
+        from: cleanWalletName(xferToFrom[3]),
+      }];
+    }
+  }
+  const xferToOnly = t.match(/chuyển\s+(.+?)\s+(?:sang|qua|đến|tới|vào|vô)\s+(.+)$/i);
+  if (xferToOnly && !/\btừ\b/i.test(t)) {
+    const amount = parseVnd(xferToOnly[1].trim()) ?? extractAmount(xferToOnly[1]);
+    if (amount && amount > 0) {
+      return [{
+        type: "wallet.transfer",
+        amount,
+        from: "tiền mặt",
+        to: cleanWalletName(xferToOnly[2]),
+      }];
     }
   }
 
@@ -450,11 +498,12 @@ function num(v: unknown): number | undefined {
 }
 
 export async function resolveActions(c: Ctx, text: string): Promise<BotAction[]> {
+  const t = normalizeManageText(text);
   // Pending confirmation short-circuit
-  if (CONFIRM_RE.test(text.trim()) || CANCEL_RE.test(text.trim())) {
-    return heuristicActions(text);
+  if (CONFIRM_RE.test(t) || CANCEL_RE.test(t)) {
+    return heuristicActions(t);
   }
-  let actions = heuristicActions(text);
+  let actions = heuristicActions(t);
   // Resolve relative times for heuristic todo.create
   actions = actions.map((a) => {
     if (a.type === "todo.create" && !a.when) {
@@ -471,7 +520,7 @@ export async function resolveActions(c: Ctx, text: string): Promise<BotAction[]>
   });
 
   if (actions.length) return actions;
-  return parseActionsAi(c, text);
+  return parseActionsAi(c, t);
 }
 
 async function findTodoByQuery(c: Ctx, query?: string, id?: number) {
@@ -583,11 +632,14 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
 
       case "wallet.transfer": {
         if (!(action.amount > 0)) return { status: "need_info", fact: "Anh cho em số tiền cần chuyển nhé." };
-        if (!action.from || !action.to) {
+        if (!action.to && !action.from) {
           return { status: "need_info", fact: "Anh nói rõ chuyển từ ví nào sang ví nào giúp em." };
         }
-        const from = await resolveWallet(c, action.from);
-        const to = await resolveWallet(c, action.to);
+        const from = await resolveWallet(c, action.from || getS(c, "life_default_wallet") || "tiền mặt");
+        const to = await resolveWallet(c, action.to || getS(c, "life_default_wallet") || "tiền mặt");
+        if (!action.to) {
+          return { status: "need_info", fact: "Anh cho em biết chuyển vào ví nào (vd: ngân hàng, momo)." };
+        }
         if (from.id === to.id) return { status: "error", fact: "Hai ví trùng nhau, em không chuyển được." };
         const { wallets } = await recordTransfer(c, {
           from_wallet_id: from.id,
@@ -910,8 +962,19 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<{ outcomes
   // If pending and user said something else that isn't confirm — still try parse; clear pending on new action
   const actions = await resolveActions(c, t);
   if (!actions.length) {
-    if (!looksLikeManage(t)) return null;
-    return null; // fall through to chat (maybe a finance question)
+    // Clear money-mutate phrasing must not fall through to chat (model invents "em không thể cập nhật").
+    if (/chuyển|nạp|thêm\s+\d|rút\s+\d|trả\s*nợ|chi\s+\d/i.test(normalizeManageText(t))) {
+      return {
+        outcomes: [{
+          status: "need_info",
+          fact: "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
+            + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".",
+        }],
+        facts: "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
+          + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".",
+      };
+    }
+    return null; // soft finance Q&A → normal chat + RAG
   }
 
   // New mutating action clears unrelated pending confirm
