@@ -1,3 +1,4 @@
+import { fuzzyMatchWalletHint, normalizeManageText } from "../ai/typo";
 import { Ctx, getS } from "../config";
 import { now, randomToken } from "../utils";
 import { createExpenses } from "./expenses";
@@ -119,23 +120,37 @@ export async function resolveWallet(c: Ctx, hint?: string | null): Promise<Walle
   if (!wallets.length) throw new Error("Chưa có ví nào trong CSDL (cần chạy migration 0002_life.sql)");
 
   if (hint && hint.trim()) {
-    const low = hint.trim().toLowerCase();
-    // Exact name match first
-    const exact = wallets.find((w) => w.name.toLowerCase() === low);
-    if (exact) return exact;
+    // Fix telex/typos first ("mawjtj"→"mặt", "ngan hang"→"ngân hàng")
+    const cleaned = normalizeManageText(hint);
+    const candidates = [cleaned, hint.trim()].filter(Boolean);
+    for (const cand of candidates) {
+      const low = cand.toLowerCase();
+      const exact = wallets.find((w) => w.name.toLowerCase() === low);
+      if (exact) return exact;
 
-    // Collect (alias, wallet) sorted by alias length descending so "vts momo" beats "momo"
-    const pairs: { alias: string; wallet: WalletBalance }[] = [];
-    for (const w of wallets) {
-      pairs.push({ alias: w.name.toLowerCase(), wallet: w });
-      try {
-        const arr = JSON.parse(w.aliases || "[]") as string[];
-        for (const a of arr) if (a.trim()) pairs.push({ alias: a.trim().toLowerCase(), wallet: w });
-      } catch {}
+      const pairs: { alias: string; wallet: WalletBalance }[] = [];
+      for (const w of wallets) {
+        pairs.push({ alias: w.name.toLowerCase(), wallet: w });
+        try {
+          const arr = JSON.parse(w.aliases || "[]") as string[];
+          for (const a of arr) if (a.trim()) pairs.push({ alias: a.trim().toLowerCase(), wallet: w });
+        } catch { /* ignore bad aliases json */ }
+      }
+      pairs.sort((a, b) => b.alias.length - a.alias.length);
+      for (const p of pairs) {
+        if (low === p.alias || low.includes(p.alias) || p.alias.includes(low)) return p.wallet;
+      }
+
+      const fuzzy = fuzzyMatchWalletHint(cand, wallets);
+      if (fuzzy) {
+        const w = wallets.find((x) => x.id === fuzzy.id);
+        if (w) return w;
+      }
     }
-    pairs.sort((a, b) => b.alias.length - a.alias.length);
-    for (const p of pairs) {
-      if (low === p.alias || low.includes(p.alias)) return p.wallet;
+    // Bare "mặt" after typo fix → default cash wallet
+    if (/^(mặt|tiền\s*mặt|tm|cash)$/i.test(cleaned)) {
+      const cash = wallets.find((w) => /tiền\s*mặt/i.test(w.name));
+      if (cash) return cash;
     }
   }
 

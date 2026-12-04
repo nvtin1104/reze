@@ -21,6 +21,7 @@ import { addMemories, deleteMemory, listMemories } from "./memory";
 import { modelFor } from "./models";
 import { aiParseNote } from "./parse";
 import { searchNotes } from "./rag";
+import { normalizeManageText } from "./typo";
 
 const PENDING_KEY = "pending_bot_action";
 const PENDING_TTL_SEC = 180;
@@ -81,14 +82,6 @@ export type ActionOutcome = {
 };
 
 type PendingPayload = { exp: number; action: BotAction; summary: string };
-
-/** Normalize common VN typos before matching manage phrases. */
-function normalizeManageText(text: string): string {
-  return text
-    .trim()
-    .replace(/\bchuyền\b/gi, "chuyển")
-    .replace(/\bngan\s*hang\b/gi, "ngân hàng");
-}
 
 /** Heuristic: does this message look like a manage/mutate request (or confirm/cancel)? */
 export function looksLikeManage(text: string): boolean {
