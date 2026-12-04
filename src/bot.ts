@@ -1,3 +1,4 @@
+import { tryManageMessage } from "./ai/actions";
 import { transcribe } from "./ai/audio";
 import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
@@ -87,7 +88,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   }
   if (transcript && !text) text = transcript;
 
-  // Only /start (welcome + web login). Everything else is natural chat.
+  // /start (welcome + web login) — no chat history noise.
   if (cmd?.cmd === "start") {
     await handleCommand(c, owner, cmd.cmd, cmd.args);
     return;
@@ -107,6 +108,12 @@ export async function handleUpdate(c: Ctx, upd: Update) {
 
   if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
 
+  // Slash manage aliases (/nap, /chi, /todo, /help, …).
+  if (cmd) {
+    const handled = await handleCommand(c, owner, cmd.cmd, cmd.args);
+    if (handled) return;
+  }
+
   // A file with no text gets no AI reply, so confirm it was saved instead of staying silent.
   if (!text && ingested) {
     const fallback = `Đã lưu tệp "${ingested.name}".`;
@@ -119,16 +126,33 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     return;
   }
 
-  if (text && getS(c, "ai_enabled") === "1") {
-    try {
+  if (!text) return;
+
+  try {
+    // Manage pipeline first: parse → execute real writes → phrase facts (no invented "đã lưu").
+    const managed = await tryManageMessage(c, text);
+    if (managed) {
+      const reply = await aiCommandReply(
+        c,
+        "Vừa thực hiện thao tác quản lý. Kết quả thật (bám sát từng dòng, không bịa thêm số liệu):\n"
+          + managed.facts
+          + "\nHãy báo lại anh Tín tự nhiên, ngắn gọn đúng giọng Reze.",
+        managed.facts,
+      );
+      await deliverAiReply(c, owner, reply);
+      await afterReply(c);
+      return;
+    }
+
+    if (getS(c, "ai_enabled") === "1") {
       const reply = await aiReply(c);
       if (reply) {
         await deliverAiReply(c, owner, reply);
         await afterReply(c);
       }
-    } catch (e) {
-      console.error("ai", e);
-      if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch((err) => console.error("quota notice", err));
     }
+  } catch (e) {
+    console.error("ai", e);
+    if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch((err) => console.error("quota notice", err));
   }
 }

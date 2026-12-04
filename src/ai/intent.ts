@@ -13,7 +13,11 @@ export type ChatIntent = {
 };
 
 const FINANCE_RE =
-  /(tiền|chi\s*tiêu|chi\s+bao|đã\s+chi|tiêu\s+bao|đã\s+tiêu|ví\b|ngân\s*sách|số\s*dư|tài\s*chính|lương|thu\s*nhập|nợ|hóa\s*đơn|chuyển\s*khoản|giá\s*bao|tốn\s*bao|bao\s*nhiêu\s*tiền|vnd|vnđ|momo|zalopay|\d+\s*(?:k|tr|triệu|nghìn|ngàn|đ)\b)/i;
+  /(tiền|chi\s*tiêu|chi\s+bao|đã\s+chi|tiêu\s+bao|đã\s+tiêu|ví\b|ngân\s*sách|số\s*dư|tài\s*chính|lương|thu\s*nhập|nợ|hóa\s*đơn|chuyển\s*khoản|giá\s*bao|tốn\s*bao|bao\s*nhiêu\s*tiền|vnd|vnđ|momo|zalopay|nạp|rút\b|đối\s*soát|\d+\s*(?:k|tr|triệu|nghìn|ngàn|đ)\b)/i;
+
+/** Imperative manage verbs — used by chat hints; actual mutations go through src/ai/actions.ts. */
+export const MANAGE_HINT_RE =
+  /(?:thêm|nạp|cộng|rút|chi\b|tiêu\b|chuyển|ghi\s*chú|nhắc|todo|nhớ\b|quên\b|xóa|xoá|sửa|cập\s*nhật)\b/i;
 
 const NOTES_RE =
   /(ghi\s*chú|note\b|checklist|danh\s*sách|mật\s*khẩu|password|wifi|đã\s+lưu|từng\s+ghi|xem\s+lại|ở\s+đâu|là\s+gì\s+vậy|link\b|url\b)/i;
@@ -105,9 +109,9 @@ function hintFor(kind: ChatIntent["kind"]): string {
     case "emotional":
       return "Ưu tiên lắng nghe và vỗ về trước; đừng vội khuyên hay đổi chủ đề.";
     case "finance":
-      return "Người dùng đang hỏi/nhắc chuyện tiền bạc: dùng đúng số liệu sổ chi tiêu nếu có; nói rõ nếu chưa có dữ liệu.";
+      return "Người dùng đang hỏi/nhắc chuyện tiền bạc: dùng đúng số liệu sổ chi tiêu nếu có; nói rõ nếu chưa có dữ liệu. Không tự nhận đã ghi/nạp tiền — việc ghi sổ do hệ thống action xử lý riêng.";
     case "notes":
-      return "Người dùng đang hỏi thông tin cá nhân/đã lưu: ưu tiên ghi chú liên quan nếu có, không bịa.";
+      return "Người dùng đang hỏi thông tin cá nhân/đã lưu: ưu tiên ghi chú liên quan nếu có, không bịa đã lưu khi chưa có action.";
     case "tech":
       return "Trả lời kỹ thuật rõ ràng, đúng; mở/kết bằng giọng Reze ngắn, phần giữa mạch lạc.";
     case "persona":

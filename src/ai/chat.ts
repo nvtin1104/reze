@@ -74,9 +74,10 @@ export function systemPrompt(c: Ctx): string {
   parts.push(profile(c, you));
   parts.push(`Bây giờ là ${fmtLocalFull(now(), tzOffset(c))} (UTC${tzOffset(c) >= 0 ? "+" : ""}${tzOffset(c)}).`);
   parts.push(
-    "LƯU Ý TRUNG THỰC: Bạn chỉ trò chuyện. Không tạo/sửa/xóa lời nhắc, ghi chú hay chi tiêu trong cơ sở dữ liệu. " +
-      "Tuyệt đối không bịa rằng đã lưu/đã tạo gì đó. Không bịa số liệu tiền bạc hay nội dung ghi chú. " +
-      "Chi tiêu và việc làm được quản lý trên web; nếu được hỏi về sổ chi tiêu thì chỉ dùng số liệu ngữ cảnh có sẵn.",
+    "LƯU Ý TRUNG THỰC: Hệ thống action riêng sẽ ghi sổ chi tiêu / ví / việc / ghi chú / trí nhớ khi anh yêu cầu. " +
+      "Trong lượt chat thuần túy: tuyệt đối không bịa rằng đã lưu/đã nạp/đã tạo gì đó; không bịa số liệu tiền bạc hay nội dung ghi chú. " +
+      "Nếu có khối SỔ CHI TIÊU & VÍ trong ngữ cảnh thì chỉ nêu đúng số liệu đó. " +
+      "Khi được cung cấp KẾT QUẢ THAO TÁC thật, hãy báo lại tự nhiên và chính xác theo fact đó.",
   );
   return parts.filter(Boolean).join("\n\n");
 }
