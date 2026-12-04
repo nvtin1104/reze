@@ -1,4 +1,9 @@
-import { executeAction, resolveActions, tryManageMessage, type BotAction } from "./ai/actions";
+import {
+  executeAction,
+  handleActionConfirmCallback,
+  tryManageMessage,
+  type BotAction,
+} from "./ai/actions";
 import { aiCommandReply, deliverAiReply } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { handleReceiptCallback } from "./ai/receipt";
@@ -49,33 +54,44 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
   const synthetic = slashToText(cmd, args);
   if (synthetic === null) return false;
 
-  // Direct action for a few deterministic aliases; else reuse NL manage on synthetic text.
+  // Read-only shortcuts (số dư / list việc) run immediately; writes go through confirm.
   const direct = slashToAction(cmd, args);
-  let facts: string;
   if (direct) {
     const outcome = await executeAction(c, direct);
-    facts = outcome.fact;
-  } else {
-    const managed = await tryManageMessage(c, synthetic);
-    if (!managed) {
-      // Last resort: resolveActions on synthetic phrase
-      const actions = await resolveActions(c, synthetic);
-      if (!actions.length) {
-        await sendTgText(c, owner, "Em chưa hiểu lệnh này. Thử /help nhé.", "system");
-        return true;
-      }
-      const outcomes = [];
-      for (const a of actions) outcomes.push(await executeAction(c, a));
-      facts = outcomes.map((o) => o.fact).join("\n");
-    } else {
-      facts = managed.facts;
-    }
+    const reply = await aiCommandReply(
+      c,
+      `Vừa thực hiện lệnh /${cmd}. Kết quả thật (bám sát, không bịa):\n${outcome.fact}`,
+      outcome.fact,
+    );
+    await deliverAiReply(c, owner, reply);
+    await afterReply(c);
+    return true;
+  }
+
+  const managed = await tryManageMessage(c, synthetic);
+  if (!managed) {
+    await sendTgText(c, owner, "Em chưa hiểu lệnh này. Thử /help nhé.", "system");
+    return true;
+  }
+
+  if (managed.needConfirm) {
+    const reply = await aiCommandReply(
+      c,
+      `Anh vừa gửi lệnh /${cmd}. Em chưa ghi sổ. Tóm tắt fact sau và nhờ anh nhấn Xác nhận hoặc trả lời có/không:\n${managed.facts}`,
+      managed.facts,
+    );
+    await sendTgText(c, owner, reply, "ai", [[
+      { text: "Xác nhận", callback_data: "ax:y" },
+      { text: "Hủy", callback_data: "ax:n" },
+    ]]);
+    await afterReply(c);
+    return true;
   }
 
   const reply = await aiCommandReply(
     c,
-    `Vừa thực hiện thao tác quản lý từ lệnh /${cmd}. Kết quả thật (bám sát, không bịa):\n${facts}`,
-    facts,
+    `Vừa thực hiện thao tác quản lý từ lệnh /${cmd}. Kết quả thật (bám sát, không bịa):\n${managed.facts}`,
+    managed.facts,
   );
   await deliverAiReply(c, owner, reply);
   await afterReply(c);
@@ -149,6 +165,13 @@ export async function handleCallback(
   const receipt = data.match(/^rx:([ynb]):([A-Za-z0-9_-]+)$/);
   if (receipt) {
     const text = await handleReceiptCallback(c, receipt[1], receipt[2], msg);
+    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
+    return;
+  }
+
+  const actionConfirm = data.match(/^ax:([yn])$/);
+  if (actionConfirm) {
+    const text = await handleActionConfirmCallback(c, actionConfirm[1] as "y" | "n", msg);
     await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
     return;
   }

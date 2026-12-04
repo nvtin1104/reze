@@ -14,6 +14,7 @@ import {
   resolveWallet,
 } from "../life/wallets";
 import { createNote, deleteNote, getNote, listNotes, noteTitle, updateNote } from "../notes";
+import { tg } from "../telegram";
 import { fmtLocal, fmtLocalFull, parseLocalFull, parseWhen } from "../timeutil";
 import { createTodo, deleteTodo, listTodos, updateTodo } from "../todos";
 import { now } from "../utils";
@@ -81,7 +82,77 @@ export type ActionOutcome = {
   fact: string;
 };
 
-type PendingPayload = { exp: number; action: BotAction; summary: string };
+export type ManageResult = {
+  outcomes: ActionOutcome[];
+  facts: string;
+  /** Show Telegram inline Xác nhận / Hủy buttons. */
+  needConfirm?: boolean;
+};
+
+type PendingPayload = { exp: number; actions: BotAction[]; summary: string };
+
+const READONLY_TYPES = new Set<BotAction["type"]>([
+  "life.summary",
+  "todo.list",
+  "note.search",
+  "confirm.execute",
+  "confirm.cancel",
+]);
+
+export function isMutatingAction(a: BotAction): boolean {
+  return !READONLY_TYPES.has(a.type);
+}
+
+/** Human-readable preview before confirm. */
+export function previewActions(actions: BotAction[]): string {
+  const lines = actions.map((a) => {
+    switch (a.type) {
+      case "wallet.topup":
+        return `Nạp ${fmtVnd(a.amount)} vào ${a.wallet || "ví mặc định"}`;
+      case "wallet.withdraw":
+        return `Rút ${fmtVnd(a.amount)} từ ${a.wallet || "ví mặc định"}`;
+      case "wallet.transfer":
+        return `Chuyển ${fmtVnd(a.amount)} từ ${a.from || "?"} sang ${a.to || "?"}`;
+      case "wallet.pay_debt":
+        return `Trả nợ ${fmtVnd(a.amount)} từ ${a.from || "tiền mặt"} vào ${a.to || "VTS"}`;
+      case "wallet.reconcile":
+        return `Đối soát ${a.wallet || "ví"} → ${fmtVnd(a.amount)}`;
+      case "wallet.delete":
+        return `Xóa ví ${a.wallet || "?"}`;
+      case "expense.create":
+        return `Ghi chi ${fmtVnd(a.amount)} — ${a.description || a.category || "chi tiêu"}`
+          + (a.wallet ? ` (${a.wallet})` : "");
+      case "expense.delete":
+        return `Xóa khoản chi ${a.code || a.query || a.id || "?"}`;
+      case "expense.update":
+        return `Sửa khoản chi ${a.code || a.id || "?"}`;
+      case "budget.set":
+        return `Đặt ngân sách tháng ${fmtVnd(a.amount)}`;
+      case "todo.create":
+        return `Tạo việc: ${a.title}${a.when ? ` (${a.when})` : ""}`;
+      case "todo.done":
+        return `Đánh dấu xong: ${a.query || "#" + a.id}`;
+      case "todo.delete":
+        return `Xóa việc: ${a.query || "#" + a.id}`;
+      case "note.create":
+        return `Tạo ghi chú: ${a.text.slice(0, 80)}`;
+      case "note.update":
+        return `Sửa ghi chú ${a.query || "#" + a.id}`;
+      case "note.delete":
+        return `Xóa ghi chú ${a.query || "#" + a.id}`;
+      case "memory.add":
+        return `Nhớ: ${a.text.slice(0, 80)}`;
+      case "memory.forget":
+        return `Quên: ${a.query || "#" + a.id}`;
+      case "clip.add":
+        return `Lưu clipboard: ${a.text.slice(0, 60)}`;
+      default:
+        return a.type;
+    }
+  });
+  return "Em hiểu anh muốn:\n" + lines.map((l) => `• ${l}`).join("\n")
+    + "\nNhấn Xác nhận (hoặc trả lời có) để ghi — Hủy nếu sai.";
+}
 
 /** Heuristic: does this message look like a manage/mutate request (or confirm/cancel)? */
 export function looksLikeManage(text: string): boolean {
@@ -117,25 +188,32 @@ async function loadPending(c: Ctx): Promise<PendingPayload | null> {
   const raw = (c.s[PENDING_KEY] ?? "").trim();
   if (!raw) return null;
   try {
-    const p = JSON.parse(raw) as PendingPayload;
-    if (!p?.action || !p.exp) return null;
+    const p = JSON.parse(raw) as PendingPayload & { action?: BotAction };
+    // Migrate legacy single-action payload
+    const actions = Array.isArray(p.actions) ? p.actions : p.action ? [p.action] : [];
+    if (!actions.length || !p.exp) return null;
     if (p.exp < now()) {
       await delS(c, PENDING_KEY);
       return null;
     }
-    return p;
+    return { exp: p.exp, actions, summary: p.summary || "" };
   } catch {
     return null;
   }
 }
 
-async function savePending(c: Ctx, action: BotAction, summary: string) {
-  const payload: PendingPayload = { exp: now() + PENDING_TTL_SEC, action, summary };
+async function savePending(c: Ctx, actions: BotAction[], summary: string) {
+  const payload: PendingPayload = { exp: now() + PENDING_TTL_SEC, actions, summary };
   await setS(c, PENDING_KEY, JSON.stringify(payload));
 }
 
 async function clearPending(c: Ctx) {
   await delS(c, PENDING_KEY);
+}
+
+function markConfirmed(a: BotAction): BotAction {
+  if (a.type === "expense.delete" || a.type === "wallet.delete") return { ...a, confirmed: true };
+  return a;
 }
 
 function amountToken(rest: string): string | null {
@@ -577,18 +655,22 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         const p = await loadPending(c);
         await clearPending(c);
         return p
-          ? { status: "cancelled", fact: `Đã hủy thao tác: ${p.summary}` }
+          ? { status: "cancelled", fact: `Đã hủy thao tác:\n${p.summary || "(đã hủy)"}` }
           : { status: "cancelled", fact: "Không có thao tác nào đang chờ xác nhận." };
       }
       case "confirm.execute": {
         const p = await loadPending(c);
-        if (!p) return { status: "need_info", fact: "Không có thao tác nào đang chờ xác nhận." };
+        if (!p?.actions?.length) return { status: "need_info", fact: "Không có thao tác nào đang chờ xác nhận." };
         await clearPending(c);
-        const confirmed =
-          p.action.type === "expense.delete" || p.action.type === "wallet.delete"
-            ? { ...p.action, confirmed: true }
-            : p.action;
-        return executeAction(c, confirmed);
+        const parts: string[] = [];
+        for (const a of p.actions) {
+          const r = await executeAction(c, markConfirmed(a));
+          parts.push(r.fact);
+          if (r.status === "error" || r.status === "need_info") {
+            return { status: r.status, fact: parts.join("\n") };
+          }
+        }
+        return { status: "ok", fact: parts.join("\n") };
       }
 
       case "wallet.topup": {
@@ -705,10 +787,10 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         if (!action.wallet) return { status: "need_info", fact: "Anh cho em biết ví nào cần xóa." };
         const w = await resolveWallet(c, action.wallet);
         if (!action.confirmed) {
-          await savePending(c, { type: "wallet.delete", wallet: w.name }, `xóa ví ${w.name}`);
+          await savePending(c, [{ type: "wallet.delete", wallet: w.name }], `Xóa ví ${w.name}`);
           return {
             status: "need_confirm",
-            fact: `Anh xác nhận xóa ví "${w.name}" chứ? (Trả lời "có" hoặc "không" trong 3 phút)`,
+            fact: previewActions([{ type: "wallet.delete", wallet: w.name }]),
           };
         }
         const res = await deleteWallet(c, w.id);
@@ -744,10 +826,11 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         const row = await findExpenseByRef(c, action.id, action.code, action.query);
         if (!row) return { status: "need_info", fact: "Em không tìm thấy khoản chi đó. Anh cho mã CT-… hoặc mô tả rõ hơn nhé." };
         if (!action.confirmed) {
-          await savePending(c, { type: "expense.delete", id: row.id, code: row.code }, `xóa ${row.code} ${row.description} ${fmtVnd(row.amount)}`);
+          const del: BotAction = { type: "expense.delete", id: row.id, code: row.code };
+          await savePending(c, [del], `Xóa ${row.code} ${row.description} ${fmtVnd(row.amount)}`);
           return {
             status: "need_confirm",
-            fact: `Anh xác nhận xóa ${row.code} — ${row.description} ${fmtVnd(row.amount)} (${row.wallet_name}) chứ? Trả lời "có" hoặc "không".`,
+            fact: previewActions([del]) + `\n(${row.description} · ${fmtVnd(row.amount)} · ${row.wallet_name})`,
           };
         }
         await deleteExpense(c, row.id);
@@ -937,9 +1020,10 @@ export async function executeActions(c: Ctx, actions: BotAction[]): Promise<Acti
 
 /**
  * Main entry: try to manage from a user message.
+ * Mutating actions are staged for confirm (inline buttons or trả lời có/không).
  * Returns null if not a manage intent / no actions (caller should fall through to normal chat).
  */
-export async function tryManageMessage(c: Ctx, text: string): Promise<{ outcomes: ActionOutcome[]; facts: string } | null> {
+export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResult | null> {
   const t = text.trim();
   if (!t) return null;
 
@@ -952,28 +1036,79 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<{ outcomes
 
   if (!looksLikeManage(t) && !pending) return null;
 
-  // If pending and user said something else that isn't confirm — still try parse; clear pending on new action
   const actions = await resolveActions(c, t);
   if (!actions.length) {
-    // Clear money-mutate phrasing must not fall through to chat (model invents "em không thể cập nhật").
     if (/chuyển|nạp|thêm\s+\d|rút\s+\d|trả\s*nợ|chi\s+\d/i.test(normalizeManageText(t))) {
-      return {
-        outcomes: [{
-          status: "need_info",
-          fact: "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
-            + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".",
-        }],
-        facts: "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
-          + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".",
-      };
+      const fact = "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
+        + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".";
+      return { outcomes: [{ status: "need_info", fact }], facts: fact };
     }
-    return null; // soft finance Q&A → normal chat + RAG
+    return null;
   }
 
-  // New mutating action clears unrelated pending confirm
   const isConfirm = actions.every((a) => a.type === "confirm.execute" || a.type === "confirm.cancel");
   if (!isConfirm && pending) await clearPending(c);
 
-  const outcomes = await executeActions(c, actions);
-  return { outcomes, facts: outcomes.map((o) => o.fact).join("\n") };
+  // Read-only / confirm → run immediately
+  if (actions.every((a) => !isMutatingAction(a))) {
+    const outcomes = await executeActions(c, actions);
+    return { outcomes, facts: outcomes.map((o) => o.fact).join("\n") };
+  }
+
+  // Stage mutating writes for confirmation (buttons + text có/không)
+  const summary = previewActions(actions);
+  await savePending(c, actions, summary);
+  return {
+    outcomes: [{ status: "need_confirm", fact: summary }],
+    facts: summary,
+    needConfirm: true,
+  };
+}
+
+/** Inline `ax:y` / `ax:n` — confirm or cancel staged manage actions. */
+export async function handleActionConfirmCallback(
+  c: Ctx,
+  act: "y" | "n",
+  msg?: { chat_id: number; message_id: number },
+): Promise<string> {
+  const pending = await loadPending(c);
+  if (!pending?.actions?.length) {
+    if (msg) {
+      await tg(c, "editMessageText", undefined, {
+        chat_id: msg.chat_id,
+        message_id: msg.message_id,
+        text: "Không còn thao tác nào chờ xác nhận (hết hạn hoặc đã xử lý).",
+      }).catch(() => {});
+    }
+    return "Hết hạn";
+  }
+
+  if (act === "n") {
+    await clearPending(c);
+    const line = "Đã hủy, không ghi sổ.";
+    if (msg) {
+      await tg(c, "editMessageText", undefined, {
+        chat_id: msg.chat_id,
+        message_id: msg.message_id,
+        text: line,
+      }).catch(() => {});
+    }
+    return "Đã hủy";
+  }
+
+  await clearPending(c);
+  const parts: string[] = [];
+  for (const a of pending.actions) {
+    const r = await executeAction(c, markConfirmed(a));
+    parts.push(r.fact);
+  }
+  const line = parts.join("\n");
+  if (msg) {
+    await tg(c, "editMessageText", undefined, {
+      chat_id: msg.chat_id,
+      message_id: msg.message_id,
+      text: line.slice(0, 4000),
+    }).catch(() => {});
+  }
+  return "Đã xác nhận";
 }

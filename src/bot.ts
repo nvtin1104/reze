@@ -147,17 +147,27 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   if (!text) return;
 
   try {
-    // Manage pipeline first: parse → execute real writes → phrase facts (no invented "đã lưu").
+    // Manage pipeline first: parse → (confirm) → execute real writes.
     const managed = await tryManageMessage(c, text);
     if (managed) {
       const reply = await aiCommandReply(
         c,
-        "Vừa thực hiện thao tác quản lý. Kết quả thật (bám sát từng dòng, không bịa thêm số liệu):\n"
-          + managed.facts
-          + "\nHãy báo lại anh Tín tự nhiên, ngắn gọn đúng giọng Reze.",
+        managed.needConfirm
+          ? "Anh vừa yêu cầu thao tác quản lý. Em chưa ghi sổ. Hãy tóm tắt lại đúng fact sau và nhờ anh nhấn Xác nhận hoặc trả lời có/không:\n"
+            + managed.facts
+          : "Vừa thực hiện thao tác quản lý. Kết quả thật (bám sát từng dòng, không bịa thêm số liệu):\n"
+            + managed.facts
+            + "\nHãy báo lại anh Tín tự nhiên, ngắn gọn đúng giọng Reze.",
         managed.facts,
       );
-      await deliverAiReply(c, owner, reply);
+      if (managed.needConfirm) {
+        await sendTgText(c, owner, reply, "ai", [[
+          { text: "Xác nhận", callback_data: "ax:y" },
+          { text: "Hủy", callback_data: "ax:n" },
+        ]]);
+      } else {
+        await deliverAiReply(c, owner, reply);
+      }
       await afterReply(c);
       return;
     }
