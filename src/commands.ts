@@ -162,7 +162,7 @@ export async function handleCallback(
     return;
   }
 
-  const receipt = data.match(/^rx:([ynb]):([A-Za-z0-9_-]+)$/);
+  const receipt = data.match(/^rx:([ynboa]):([A-Za-z0-9_-]+)$/);
   if (receipt) {
     const text = await handleReceiptCallback(c, receipt[1], receipt[2], msg);
     await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });

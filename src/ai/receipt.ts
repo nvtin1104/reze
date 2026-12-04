@@ -2,23 +2,27 @@ import { Ctx, delS, getS, setS } from "../config";
 import { createExpenses } from "../life/expenses";
 import { EXPENSE_CATEGORIES, fmtVnd, parseVnd } from "../life/types";
 import { listWalletBalances, resolveWallet } from "../life/wallets";
+import { createNote, noteTitle } from "../notes";
 import { InlineKeyboard, sendTgText, tg } from "../telegram";
 import { now, randomToken } from "../utils";
 import { aiCommandReply } from "./chat";
-import { modelFor } from "./models";
+import { aiParseNote } from "./parse";
 import { describeImage } from "./vision";
 
 const PENDING_PREFIX = "pending_receipt:";
 const PENDING_TTL_SEC = 600;
 
 export type ParsedReceipt = {
-  kind: "expense" | "transfer" | "topup" | "unknown";
+  /** expense = money tx; note = text/document to save; mixed = both; unknown = unclear */
+  kind: "expense" | "transfer" | "topup" | "note" | "mixed" | "unknown";
   amount: number | null;
   description: string;
   category: string;
   wallet: string;
   merchant: string;
   note: string;
+  /** Full OCR / readable text for saving as a note */
+  ocr_text: string;
   raw: string;
 };
 
@@ -27,26 +31,55 @@ type PendingReceipt = ParsedReceipt & {
   file_id: number | null;
 };
 
-/** Vision + JSON extract for MoMo / bank / e-wallet payment screenshots. */
+/** Vision extract: payment screenshots AND general notes/documents. */
 export async function parseReceiptImage(c: Ctx, bytes: ArrayBuffer): Promise<ParsedReceipt> {
   const wallets = await listWalletBalances(c).catch(() => []);
   const walletNames = wallets.map((w) => `${w.name}${w.is_debt ? " (nợ)" : ""}`).join(", ") || "Tiền mặt, MoMo, Chuyển khoản";
   const cats = EXPENSE_CATEGORIES.join(", ");
 
   const prompt =
-    "Đây là ảnh màn hình giao dịch / biên lai thanh toán (MoMo, ngân hàng, ví điện tử, hóa đơn…). "
-    + "Đọc chữ trên ảnh và trích giao dịch. Chỉ trả JSON hợp lệ, không markdown:\n"
-    + '{"kind":"expense"|"transfer"|"topup"|"unknown","amount":number|null,'
-    + '"description":"...","category":"...","wallet":"...","merchant":"...","note":"...","ocr":"tóm tắt ngắn"}\n'
-    + `- kind=expense nếu thanh toán/chi tiêu; topup nếu nạp tiền vào ví; transfer nếu chuyển giữa hai ví; unknown nếu không phải giao dịch.\n`
-    + `- amount là số VND nguyên (300000), không dấu chấm.\n`
+    "Đọc TOÀN BỘ chữ trên ảnh (OCR). Ảnh có thể là: biên lai MoMo/ngân hàng/hóa đơn, ghi chú, checklist, tài liệu, ảnh chụp chữ.\n"
+    + "Chỉ trả JSON hợp lệ, không markdown:\n"
+    + '{"kind":"expense"|"transfer"|"topup"|"note"|"mixed"|"unknown",'
+    + '"amount":number|null,"description":"...","category":"...","wallet":"...","merchant":"...","note":"...","ocr_text":"..."}\n'
+    + "Quy tắc kind:\n"
+    + "- expense: thanh toán/chi tiêu có số tiền (MoMo, hóa đơn điện, …)\n"
+    + "- topup: nạp tiền vào ví\n"
+    + "- transfer: chuyển giữa hai ví/tài khoản\n"
+    + "- note: ghi chú, danh sách, tài liệu, chữ cần lưu (không phải giao dịch tiền)\n"
+    + "- mixed: vừa có giao dịch tiền vừa có nội dung ghi chú dài đáng lưu\n"
+    + "- unknown: không đọc được\n"
+    + `- amount: VND nguyên (300000). Ưu tiên \"Tổng tiền\" / \"Số tiền\". Không đọc được → null.\n`
     + `- category một trong: ${cats}\n`
-    + `- wallet gần đúng một trong: ${walletNames} (vd MoMo → Ví điện tử / momo; tiền mặt → Tiền mặt)\n`
-    + `- description ngắn (vd "Tiền điện PE14000"); merchant là dịch vụ/người nhận nếu có.\n`
-    + "Nếu không đọc được số tiền thì amount=null.";
+    + `- wallet gần đúng: ${walletNames} (MoMo/Ví MoMo → momo)\n`
+    + "- description ngắn (vd Tiền điện PE14000 / học phí…)\n"
+    + "- merchant: dịch vụ / người nhận / đơn vị\n"
+    + "- ocr_text: chép lại nội dung chữ chính trên ảnh (đầy đủ các dòng quan trọng, giữ số liệu)\n"
+    + "- note: ghi chú phụ nếu có trên ảnh\n"
+    + "Bắt buộc điền ocr_text khi đọc được chữ.";
 
-  const raw = await describeImage(c, bytes, prompt);
+  const raw = await describeImage(c, bytes, prompt, 700);
   return normalizeParsed(raw);
+}
+
+function extractAmountFromText(text: string): number | null {
+  // Prefer "Tổng tiền" / "Số tiền" lines
+  const labeled = text.match(/(?:tổng\s*tiền|số\s*tiền|thanh\s*toán|amount)\s*[:：]?\s*([\d.,]+)\s*đ?/i);
+  if (labeled) {
+    const n = parseVnd(labeled[1] + "đ") ?? Number(labeled[1].replace(/[.,\s]/g, ""));
+    if (n > 0) return Math.round(n);
+  }
+  const all = [...text.matchAll(/(\d{1,3}(?:[.,]\d{3})+|\d{4,})\s*đ/gi)];
+  let best = 0;
+  for (const m of all) {
+    const n = parseVnd(m[0]) ?? Number(m[1].replace(/[.,\s]/g, ""));
+    if (n > best && n < 1e12) best = n;
+  }
+  return best > 0 ? best : null;
+}
+
+function looksLikePayment(text: string): boolean {
+  return /(?:momo|zalopay|số\s*tiền|tổng\s*tiền|thanh\s*toán|phí\s*giao\s*dịch|mã\s*khách\s*hàng|nguồn\s*tiền|xác\s*nhận|điện\s*lực|hóa\s*đơn)/i.test(text);
 }
 
 function normalizeParsed(raw: string): ParsedReceipt {
@@ -58,33 +91,78 @@ function normalizeParsed(raw: string): ParsedReceipt {
     wallet: "",
     merchant: "",
     note: "",
-    raw: raw.slice(0, 800),
+    ocr_text: raw.slice(0, 2000),
+    raw: raw.slice(0, 1200),
   };
   const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return fallback;
+  if (!m) {
+    const amount = extractAmountFromText(raw);
+    if (amount) {
+      return {
+        ...fallback,
+        kind: "expense",
+        amount,
+        description: "Chi tiêu từ ảnh",
+        category: guessBillCategory(raw, ""),
+        ocr_text: raw.slice(0, 2000),
+      };
+    }
+    if (raw.trim().length > 40) {
+      return { ...fallback, kind: "note", ocr_text: raw.slice(0, 2000), description: raw.slice(0, 80) };
+    }
+    return fallback;
+  }
   try {
     const j = JSON.parse(m[0]) as Record<string, unknown>;
     const kindRaw = String(j.kind ?? "unknown").toLowerCase();
-    const kind: ParsedReceipt["kind"] =
-      kindRaw === "expense" || kindRaw === "transfer" || kindRaw === "topup" ? kindRaw : "unknown";
+    let kind: ParsedReceipt["kind"] =
+      kindRaw === "expense" || kindRaw === "transfer" || kindRaw === "topup"
+        || kindRaw === "note" || kindRaw === "mixed"
+        ? kindRaw
+        : "unknown";
+
     let amount: number | null = null;
     if (typeof j.amount === "number" && Number.isFinite(j.amount) && j.amount > 0) amount = Math.round(j.amount);
     else if (typeof j.amount === "string") amount = parseVnd(j.amount) ?? (Number(String(j.amount).replace(/[.,\s]/g, "")) || null);
 
+    const ocr = String(j.ocr_text ?? j.ocr ?? j.note ?? "").trim() || raw.slice(0, 2000);
+    if (!amount) amount = extractAmountFromText(ocr) ?? extractAmountFromText(raw);
+
     const cat = String(j.category ?? "Khác").trim();
-    const category = EXPENSE_CATEGORIES.find((x) => x.toLowerCase() === cat.toLowerCase()) ?? guessBillCategory(String(j.description ?? ""), String(j.merchant ?? ""));
+    const description = String(j.description ?? "").trim().slice(0, 200);
+    const merchant = String(j.merchant ?? "").trim().slice(0, 120);
+    const category = EXPENSE_CATEGORIES.find((x) => x.toLowerCase() === cat.toLowerCase())
+      ?? guessBillCategory(description, merchant + " " + ocr);
+
+    if (kind === "unknown" && amount) kind = "expense";
+    if (kind === "unknown" && !amount && ocr.length > 40) kind = "note";
+    if (kind === "expense" && amount && ocr.length > 280) kind = "mixed";
+    if ((kind === "note" || kind === "unknown") && amount && looksLikePayment(ocr + " " + raw)) {
+      kind = ocr.length > 200 ? "mixed" : "expense";
+    }
 
     return {
-      kind: amount && kind === "unknown" ? "expense" : kind,
+      kind,
       amount,
-      description: String(j.description ?? j.ocr ?? "").trim().slice(0, 200),
+      description: description || (amount ? "Chi tiêu từ ảnh" : ocr.slice(0, 80)),
       category,
       wallet: String(j.wallet ?? "").trim().slice(0, 80),
-      merchant: String(j.merchant ?? "").trim().slice(0, 120),
-      note: String(j.note ?? j.ocr ?? "").trim().slice(0, 300),
-      raw: raw.slice(0, 800),
+      merchant,
+      note: String(j.note ?? "").trim().slice(0, 300),
+      ocr_text: ocr.slice(0, 4000),
+      raw: raw.slice(0, 1200),
     };
   } catch {
+    const amount = extractAmountFromText(raw);
+    if (amount) {
+      return {
+        ...fallback,
+        kind: "expense",
+        amount,
+        description: "Chi tiêu từ ảnh",
+        category: guessBillCategory(raw, ""),
+      };
+    }
     return fallback;
   }
 }
@@ -92,7 +170,7 @@ function normalizeParsed(raw: string): ParsedReceipt {
 function guessBillCategory(desc: string, merchant: string): string {
   const d = `${desc} ${merchant}`.toLowerCase();
   if (/điện|evn|điện\s*lực|power/.test(d)) return "Hóa đơn";
-  if (/nước|cước|internet|wifi|viettel|vnpt|fpt/.test(d)) return "Hóa đơn";
+  if (/nước|cước|internet|wifi|viettel|vnpt|fpt|học\s*phí|đại\s*học|luật/.test(d)) return "Hóa đơn";
   if (/grab|be\b|xăng|taxi/.test(d)) return "Di chuyển";
   if (/shopee|lazada|tiki|mua/.test(d)) return "Mua sắm";
   if (/phở|cơm|cafe|ăn/.test(d)) return "Ăn uống";
@@ -123,19 +201,61 @@ async function clearPending(c: Ctx, id: string) {
 }
 
 function summaryLines(p: ParsedReceipt): string {
-  const lines = [
-    p.kind === "topup" ? "Có vẻ là giao dịch nạp tiền:" : p.kind === "transfer" ? "Có vẻ là chuyển khoản:" : "Em đọc được giao dịch:",
-    p.amount ? `• Số tiền: ${fmtVnd(p.amount)}` : "• Số tiền: (chưa đọc được)",
-    p.description ? `• Mô tả: ${p.description}` : "",
-    p.merchant ? `• Đơn vị: ${p.merchant}` : "",
-    p.category ? `• Danh mục: ${p.category}` : "",
-    p.wallet ? `• Ví: ${p.wallet}` : "",
-  ].filter(Boolean);
+  const head =
+    p.kind === "note" ? "Em đọc được nội dung ghi chú/tài liệu:"
+    : p.kind === "topup" ? "Có vẻ là giao dịch nạp tiền:"
+    : p.kind === "transfer" ? "Có vẻ là chuyển khoản:"
+    : p.kind === "mixed" ? "Em đọc được giao dịch + nội dung chữ:"
+    : "Em đọc được giao dịch:";
+
+  const lines = [head];
+  if (p.amount) lines.push(`• Số tiền: ${fmtVnd(p.amount)}`);
+  if (p.description) lines.push(`• Mô tả: ${p.description}`);
+  if (p.merchant) lines.push(`• Đơn vị: ${p.merchant}`);
+  if (p.amount && p.category) lines.push(`• Danh mục: ${p.category}`);
+  if (p.wallet) lines.push(`• Ví: ${p.wallet}`);
+  if (p.ocr_text && (p.kind === "note" || p.kind === "mixed")) {
+    const preview = p.ocr_text.replace(/\s+/g, " ").slice(0, 220);
+    lines.push(`• Nội dung: ${preview}${p.ocr_text.length > 220 ? "…" : ""}`);
+  }
   return lines.join("\n");
 }
 
+function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
+  const money = Boolean(p.amount && p.amount > 0);
+  const noteable = (p.ocr_text?.trim().length ?? 0) >= 20 || p.kind === "note" || p.kind === "mixed";
+
+  if (money && noteable) {
+    return [
+      [
+        { text: "Ghi chi tiêu", callback_data: `rx:y:${id}` },
+        { text: "Lưu ghi chú", callback_data: `rx:o:${id}` },
+      ],
+      [
+        { text: "Cả hai", callback_data: `rx:a:${id}` },
+        { text: "Bỏ qua", callback_data: `rx:n:${id}` },
+      ],
+    ];
+  }
+  if (money) {
+    const rows: InlineKeyboard = [[
+      { text: "Ghi chi tiêu", callback_data: `rx:y:${id}` },
+      { text: "Bỏ qua", callback_data: `rx:n:${id}` },
+    ]];
+    if (/hóa đơn|điện|nước|học/i.test(p.category + p.description + p.merchant)) {
+      rows.push([{ text: "Ghi (Hóa đơn)", callback_data: `rx:b:${id}` }]);
+    }
+    return rows;
+  }
+  // note-only
+  return [[
+    { text: "Lưu ghi chú", callback_data: `rx:o:${id}` },
+    { text: "Bỏ qua", callback_data: `rx:n:${id}` },
+  ]];
+}
+
 /**
- * Analyze a payment screenshot and offer inline choices to record it.
+ * Analyze any image: payment → expense options; text/doc → note options; mixed → both.
  * Returns true if handled (caller should not fall through to "đã lưu tệp").
  */
 export async function handleReceiptImage(
@@ -144,7 +264,7 @@ export async function handleReceiptImage(
   bytes: ArrayBuffer,
   fileId: number | null,
 ): Promise<boolean> {
-  if (getS(c, "life_enabled") !== "1" || getS(c, "ai_enabled") !== "1") return false;
+  if (getS(c, "ai_enabled") !== "1") return false;
 
   let parsed: ParsedReceipt;
   try {
@@ -154,37 +274,69 @@ export async function handleReceiptImage(
     return false;
   }
 
-  // Not a clear money screenshot → let caller use generic file/vision flow
-  if (!parsed.amount || parsed.amount <= 0 || parsed.kind === "unknown") return false;
+  const money = Boolean(parsed.amount && parsed.amount > 0 && getS(c, "life_enabled") === "1");
+  const noteable = (parsed.ocr_text?.trim().length ?? 0) >= 20
+    || parsed.kind === "note"
+    || parsed.kind === "mixed";
+
+  // Nothing useful
+  if (!money && !noteable) return false;
+
+  // If money disabled but we have OCR → still offer note
+  if (!money && noteable) parsed = { ...parsed, kind: parsed.kind === "unknown" ? "note" : parsed.kind };
 
   const id = randomToken(8);
   await savePending(c, id, { ...parsed, exp: now() + PENDING_TTL_SEC, file_id: fileId });
 
-  const fact = summaryLines(parsed) + "\nAnh muốn em ghi vào sổ chi tiêu không?";
+  const fact = summaryLines(parsed) + "\nAnh chọn thao tác bên dưới giúp em nhé.";
   const reply = await aiCommandReply(
     c,
-    "Anh vừa gửi ảnh biên lai/giao dịch. Em đã đọc được các số liệu sau (bám sát, không bịa thêm):\n"
+    "Anh vừa gửi ảnh. Em đã đọc nội dung (bám sát fact, không bịa số liệu):\n"
       + summaryLines(parsed)
-      + "\nHãy hỏi ngắn gọn anh có muốn ghi sổ không; nhắc có nút bên dưới.",
+      + "\nHãy hỏi ngắn gọn anh muốn ghi chi tiêu / lưu ghi chú / cả hai / bỏ qua — nhắc có nút bên dưới.",
     fact,
   );
 
-  const kb: InlineKeyboard = [
-    [
-      { text: "Ghi chi tiêu", callback_data: `rx:y:${id}` },
-      { text: "Bỏ qua", callback_data: `rx:n:${id}` },
-    ],
-  ];
-  // Optional second row if looks like bill
-  if (/hóa đơn|điện|nước/i.test(parsed.category + parsed.description + parsed.merchant)) {
-    kb.push([{ text: "Ghi (Hóa đơn)", callback_data: `rx:b:${id}` }]);
-  }
-
-  await sendTgText(c, owner, reply, "ai", kb);
+  await sendTgText(c, owner, reply, "ai", buildKeyboard(id, parsed));
   return true;
 }
 
-/** Inline buttons `rx:<y|n|b>:<id>`. Returns toast text. */
+async function saveAsNote(c: Ctx, pending: PendingReceipt): Promise<string> {
+  const body = (pending.ocr_text || pending.note || pending.description || "").trim();
+  if (!body) throw new Error("Không có nội dung để lưu ghi chú");
+  const parsed = await aiParseNote(c, body);
+  const title = parsed.title || pending.description || pending.merchant || "Từ ảnh";
+  const n = await createNote(c, title, parsed.body || body, pending.file_id ? [pending.file_id] : [], {
+    kind: parsed.kind,
+    color: parsed.color,
+    pinned: parsed.pinned,
+  });
+  return `Đã lưu ghi chú #${n.id}: ${noteTitle(n.title, n.body)}` + (n.kind === "checklist" ? " (checklist)" : "") + ".";
+}
+
+async function saveAsExpense(c: Ctx, pending: PendingReceipt, categoryOverride?: string): Promise<string> {
+  if (!(pending.amount && pending.amount > 0)) throw new Error("Chưa đọc được số tiền để ghi chi");
+  if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt");
+  const category = categoryOverride || pending.category;
+  const w = await resolveWallet(c, pending.wallet || "momo");
+  const desc = pending.description || pending.merchant || "Chi tiêu từ ảnh";
+  const [created] = await createExpenses(c, [{
+    amount: pending.amount,
+    description: desc,
+    category,
+    wallet_id: w.id,
+    merchant: pending.merchant,
+    note: pending.note || pending.ocr_text.slice(0, 200),
+    source: "telegram_receipt",
+    file_id: pending.file_id,
+  }]);
+  const bal = (await listWalletBalances(c)).find((x) => x.id === w.id);
+  return `Đã ghi ${created?.code ?? "chi tiêu"}: ${desc} ${fmtVnd(pending.amount)} `
+    + `(${category}) từ ví ${w.name}.`
+    + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "");
+}
+
+/** Inline buttons `rx:<y|n|b|o|a>:<id>`. */
 export async function handleReceiptCallback(
   c: Ctx,
   act: string,
@@ -205,39 +357,27 @@ export async function handleReceiptCallback(
 
   if (act === "n") {
     await clearPending(c, id);
-    const line = "Đã bỏ qua, không ghi sổ.";
+    const line = "Đã bỏ qua, không lưu.";
     if (msg) await tg(c, "editMessageText", undefined, { chat_id: msg.chat_id, message_id: msg.message_id, text: line }).catch(() => {});
     return "Đã bỏ qua";
   }
 
-  if (act !== "y" && act !== "b") return "Không hợp lệ";
-
   try {
-    const category = act === "b" ? "Hóa đơn" : pending.category;
-    const w = await resolveWallet(c, pending.wallet || "momo");
-    const desc = pending.description || pending.merchant || "Chi tiêu từ ảnh";
-    const [created] = await createExpenses(c, [{
-      amount: pending.amount!,
-      description: desc,
-      category,
-      wallet_id: w.id,
-      merchant: pending.merchant,
-      note: pending.note,
-      source: "telegram_receipt",
-      file_id: pending.file_id,
-    }]);
+    const parts: string[] = [];
+    if (act === "y" || act === "b" || act === "a") {
+      parts.push(await saveAsExpense(c, pending, act === "b" ? "Hóa đơn" : undefined));
+    }
+    if (act === "o" || act === "a") {
+      parts.push(await saveAsNote(c, pending));
+    }
+    if (!parts.length) return "Không hợp lệ";
+
     await clearPending(c, id);
-
-    const bal = (await listWalletBalances(c)).find((x) => x.id === w.id);
-    const line =
-      `Đã ghi ${created?.code ?? "chi tiêu"}: ${desc} ${fmtVnd(pending.amount!)} `
-      + `(${category}) từ ví ${w.name}.`
-      + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "");
-
-    if (msg) await tg(c, "editMessageText", undefined, { chat_id: msg.chat_id, message_id: msg.message_id, text: line }).catch(() => {});
-    return "Đã ghi sổ";
+    const line = parts.join("\n");
+    if (msg) await tg(c, "editMessageText", undefined, { chat_id: msg.chat_id, message_id: msg.message_id, text: line.slice(0, 4000) }).catch(() => {});
+    return act === "o" ? "Đã lưu ghi chú" : act === "a" ? "Đã ghi cả hai" : "Đã ghi sổ";
   } catch (e) {
     console.error("receipt confirm", e);
-    return (e as Error).message || "Lỗi ghi sổ";
+    return (e as Error).message || "Lỗi lưu";
   }
 }

@@ -115,8 +115,8 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     if (handled) return;
   }
 
-  // Payment screenshot / biên lai → parse + offer ghi sổ (with or without caption).
-  if (ingested?.mime.startsWith("image/") && getS(c, "life_enabled") === "1") {
+  // Image → OCR: chi tiêu và/hoặc ghi chú, rồi hỏi xác nhận bằng nút.
+  if (ingested?.mime.startsWith("image/") && getS(c, "ai_enabled") === "1") {
     try {
       const buf = await imageForVision(c, ingested);
       if (buf) {
