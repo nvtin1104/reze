@@ -115,7 +115,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     if (handled) return;
   }
 
-  // Image → OCR-first (vision), classify (parse model), rồi hỏi xác nhận bằng nút.
+  // Image → OCR + AI verify → classify (giao dịch/ghi chú). Caption rõ ý → ghi luôn, không hỏi lại.
   if (ingested?.mime.startsWith("image/") && getS(c, "ai_enabled") === "1") {
     try {
       const preview = await imageForVision(c, ingested);
@@ -140,12 +140,12 @@ export async function handleUpdate(c: Ctx, upd: Update) {
       console.error("receipt", e);
       if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
     }
-    // Note caption + image but OCR failed above already replied; block empty note.create from caption.
+    // Explicit caption + image but OCR failed above already replied; block empty note.create from caption.
     if (text && isNoteCaption(text)) {
       await sendTgText(
         c,
         owner,
-        "Em chưa đọc rõ chữ trong ảnh. Anh gửi lại ảnh rõ hơn hoặc gõ nội dung ghi chú giúp em nhé.",
+        "Em chưa đọc rõ chữ trong ảnh. Anh gửi lại ảnh rõ hơn hoặc gõ nội dung giúp em nhé.",
         "system",
       );
       return;

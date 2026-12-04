@@ -56,13 +56,13 @@ export async function describeImage(
  */
 export async function ocrImage(c: Ctx, bytes: ArrayBuffer): Promise<string> {
   const prompt =
-    "Transcribe EVERY readable character in this image into plain text.\n"
-    + "Keep original line breaks and bullet dashes.\n"
-    + "Do NOT translate. Do NOT summarize. Do NOT say OCR Text / N/A / cannot read.\n"
-    + "If the image is a screenshot of Vietnamese text, copy the Vietnamese exactly.\n"
-    + "Output only the transcribed text.";
+    "Bạn là máy OCR. Nhiệm vụ: chép NGUYÊN VĂN mọi chữ đọc được trên ảnh.\n"
+    + "Giữ xuống dòng, dấu gạch đầu dòng, số tiền, mã giao dịch.\n"
+    + "Giữ nguyên tiếng Việt (dấu), không dịch, không tóm tắt, không giải thích.\n"
+    + "Cấm trả lời: OCR Text, N/A, cannot read, không đọc được (trừ khi ảnh thật sự trống).\n"
+    + "Chỉ xuất plain text đã chép được.";
 
-  const text = await describeImage(c, bytes, prompt, 1000);
+  const text = await describeImage(c, bytes, prompt, 1200);
   return cleanOcrOutput(text);
 }
 
@@ -88,4 +88,38 @@ export function cleanOcrOutput(raw: string): string {
   t = t.replace(/^(?:here(?:'s| is)(?: the)?(?: transcribed)? text[:：]?\s*)/i, "");
   t = t.replace(/^(?:nội dung(?: chữ)?(?: trên ảnh)?[:：]\s*)/i, "");
   return t.trim();
+}
+
+/**
+ * Second-pass AI check: clean OCR typos, restore line structure, never invent amounts.
+ * Uses the cheap parse model (no vision).
+ */
+export async function verifyOcrText(c: Ctx, ocr: string): Promise<string> {
+  const cleaned = cleanOcrOutput(ocr);
+  if (!cleaned || cleaned.length < 8) return cleaned;
+
+  try {
+    const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "Bạn kiểm tra lại kết quả OCR tiếng Việt.\n"
+            + "Nhiệm vụ: sửa lỗi OCR rõ ràng (thiếu dấu, ký tự lạ), giữ nguyên số tiền và tên thương hiệu.\n"
+            + "KHÔNG bịa thêm dòng/số không có trong bản OCR.\n"
+            + "KHÔNG tóm tắt. KHÔNG giải thích.\n"
+            + "Chỉ trả về plain text đã chỉnh, giữ xuống dòng.",
+        },
+        { role: "user", content: cleaned.slice(0, 3500) },
+      ],
+      max_tokens: 900,
+    } as any)) as { response?: string };
+
+    const verified = cleanOcrOutput(out.response ?? "");
+    // Prefer verified only if it still looks like real content and didn't collapse to a stub
+    if (verified.length >= Math.min(12, cleaned.length * 0.4)) return verified;
+  } catch (e) {
+    console.error("verifyOcrText", e);
+  }
+  return cleaned;
 }

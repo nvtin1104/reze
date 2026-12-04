@@ -1049,19 +1049,14 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResu
   const isConfirm = actions.every((a) => a.type === "confirm.execute" || a.type === "confirm.cancel");
   if (!isConfirm && pending) await clearPending(c);
 
-  // Read-only / confirm → run immediately
-  if (actions.every((a) => !isMutatingAction(a))) {
-    const outcomes = await executeActions(c, actions);
-    return { outcomes, facts: outcomes.map((o) => o.fact).join("\n") };
-  }
-
-  // Stage mutating writes for confirmation (buttons + text có/không)
-  const summary = previewActions(actions);
-  await savePending(c, actions, summary);
+  // User already stated the request in chat → execute immediately (no second confirm).
+  // Destructive deletes still stage need_confirm via confirmed flag inside executeActions.
+  const outcomes = await executeActions(c, actions);
+  const needConfirm = outcomes.some((o) => o.status === "need_confirm");
   return {
-    outcomes: [{ status: "need_confirm", fact: summary }],
-    facts: summary,
-    needConfirm: true,
+    outcomes,
+    facts: outcomes.map((o) => o.fact).join("\n"),
+    needConfirm: needConfirm || undefined,
   };
 }
 
