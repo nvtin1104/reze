@@ -3,7 +3,7 @@ import { transcribe } from "./ai/audio";
 import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
-import { handleReceiptImage } from "./ai/receipt";
+import { handleReceiptImage, isNoteCaption } from "./ai/receipt";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
@@ -120,8 +120,9 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     try {
       const buf = await imageForVision(c, ingested);
       if (buf) {
-        const handled = await handleReceiptImage(c, owner, buf, fileRow);
+        const handled = await handleReceiptImage(c, owner, buf, fileRow, text);
         if (handled) {
+          // Caption like "ghi chú giúp a" already consumed with the image — don't create an empty note from caption alone.
           await afterReply(c);
           return;
         }
@@ -129,6 +130,16 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     } catch (e) {
       console.error("receipt", e);
       if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
+    }
+    // Note caption + image but OCR failed above already replied; block empty note.create from caption.
+    if (text && isNoteCaption(text)) {
+      await sendTgText(
+        c,
+        owner,
+        "Em chưa đọc rõ chữ trong ảnh. Anh gửi lại ảnh rõ hơn hoặc gõ nội dung ghi chú giúp em nhé.",
+        "system",
+      );
+      return;
     }
   }
 

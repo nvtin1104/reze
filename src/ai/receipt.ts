@@ -31,35 +31,80 @@ type PendingReceipt = ParsedReceipt & {
   file_id: number | null;
 };
 
+/** Placeholder / failed OCR from vision models (never save these as notes). */
+export function isBadOcr(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t.length < 8) return true;
+  if (/^(ocr(\s*text)?|n\/a|null|none|unknown|unreadable|không\s*(đọc|thấy)|no\s*text|image|photo)[.!]*$/i.test(t)) return true;
+  if (/^\[?ảnh đính kèm/i.test(t)) return true;
+  // English stub without Vietnamese content when we expect VN notes
+  if (/^ocr\b/i.test(t) && t.length < 40) return true;
+  return false;
+}
+
+export function isNoteCaption(caption: string): boolean {
+  return /(?:ghi\s*chú|note\b|lưu\s*(?:lại|giúp)|checklist)/i.test(caption);
+}
+
+async function plainOcrText(c: Ctx, bytes: ArrayBuffer): Promise<string> {
+  const raw = await describeImage(
+    c,
+    bytes,
+    "Chép NGUYÊN VĂN mọi chữ đọc được trên ảnh, giữ từng dòng. "
+      + "Không dịch, không tóm tắt, không viết 'OCR Text', không giải thích. "
+      + "Nếu có gạch đầu dòng thì giữ nguyên. Chỉ trả về phần chữ trên ảnh.",
+    900,
+  );
+  return raw.trim();
+}
+
 /** Vision extract: payment screenshots AND general notes/documents. */
-export async function parseReceiptImage(c: Ctx, bytes: ArrayBuffer): Promise<ParsedReceipt> {
+export async function parseReceiptImage(c: Ctx, bytes: ArrayBuffer, caption = ""): Promise<ParsedReceipt> {
   const wallets = await listWalletBalances(c).catch(() => []);
   const walletNames = wallets.map((w) => `${w.name}${w.is_debt ? " (nợ)" : ""}`).join(", ") || "Tiền mặt, MoMo, Chuyển khoản";
   const cats = EXPENSE_CATEGORIES.join(", ");
+  const wantNote = isNoteCaption(caption);
 
   const prompt =
-    "Đọc TOÀN BỘ chữ trên ảnh (OCR). Ảnh có thể là: biên lai MoMo/ngân hàng/hóa đơn, ghi chú, checklist, tài liệu, ảnh chụp chữ.\n"
+    "Đọc TOÀN BỘ chữ trên ảnh (OCR thật). Ảnh có thể là: biên lai MoMo/ngân hàng/hóa đơn, ghi chú, checklist, mô tả OC/nhân vật, tài liệu.\n"
+    + (caption ? `Chú thích người dùng: "${caption.slice(0, 200)}"\n` : "")
+    + (wantNote ? "Người dùng muốn LƯU GHI CHÚ → ưu tiên chép đủ chữ trong ảnh vào ocr_text.\n" : "")
     + "Chỉ trả JSON hợp lệ, không markdown:\n"
     + '{"kind":"expense"|"transfer"|"topup"|"note"|"mixed"|"unknown",'
     + '"amount":number|null,"description":"...","category":"...","wallet":"...","merchant":"...","note":"...","ocr_text":"..."}\n'
     + "Quy tắc kind:\n"
-    + "- expense: thanh toán/chi tiêu có số tiền (MoMo, hóa đơn điện, …)\n"
-    + "- topup: nạp tiền vào ví\n"
-    + "- transfer: chuyển giữa hai ví/tài khoản\n"
-    + "- note: ghi chú, danh sách, tài liệu, chữ cần lưu (không phải giao dịch tiền)\n"
-    + "- mixed: vừa có giao dịch tiền vừa có nội dung ghi chú dài đáng lưu\n"
-    + "- unknown: không đọc được\n"
-    + `- amount: VND nguyên (300000). Ưu tiên \"Tổng tiền\" / \"Số tiền\". Không đọc được → null.\n`
-    + `- category một trong: ${cats}\n`
-    + `- wallet gần đúng: ${walletNames} (MoMo/Ví MoMo → momo)\n`
-    + "- description ngắn (vd Tiền điện PE14000 / học phí…)\n"
-    + "- merchant: dịch vụ / người nhận / đơn vị\n"
-    + "- ocr_text: chép lại nội dung chữ chính trên ảnh (đầy đủ các dòng quan trọng, giữ số liệu)\n"
-    + "- note: ghi chú phụ nếu có trên ảnh\n"
-    + "Bắt buộc điền ocr_text khi đọc được chữ.";
+    + "- expense: thanh toán/chi tiêu có số tiền\n"
+    + "- note: ghi chú / danh sách / mô tả nhân vật / chữ cần lưu\n"
+    + "- mixed: vừa có tiền vừa có chữ dài\n"
+    + `- amount VND nguyên hoặc null. category một trong: ${cats}. wallet: ${walletNames}\n`
+    + "ocr_text = chép nguyên văn chữ trên ảnh (bắt buộc nếu đọc được). "
+    + "TUYỆT ĐỐI không ghi 'OCR Text' / 'N/A' / placeholder.";
 
-  const raw = await describeImage(c, bytes, prompt, 700);
-  return normalizeParsed(raw);
+  const raw = await describeImage(c, bytes, prompt, 900);
+  let parsed = normalizeParsed(raw);
+
+  // Second pass: plain OCR when structured output is garbage (common Llama vision failure).
+  if (isBadOcr(parsed.ocr_text) || (wantNote && isBadOcr(parsed.ocr_text))) {
+    try {
+      const ocr = await plainOcrText(c, bytes);
+      if (!isBadOcr(ocr)) {
+        parsed = {
+          ...parsed,
+          kind: parsed.amount ? (wantNote || ocr.length > 200 ? "mixed" : parsed.kind === "unknown" ? "expense" : parsed.kind) : "note",
+          ocr_text: ocr.slice(0, 4000),
+          description: parsed.description && !isBadOcr(parsed.description)
+            ? parsed.description
+            : ocr.split("\n").map((l) => l.trim()).find((l) => l.length > 1)?.slice(0, 80) || "Từ ảnh",
+        };
+      }
+    } catch (e) {
+      console.error("plainOcrText", e);
+    }
+  }
+
+  if (wantNote && !parsed.amount) parsed = { ...parsed, kind: "note" };
+  return parsed;
 }
 
 function extractAmountFromText(text: string): number | null {
@@ -125,26 +170,34 @@ function normalizeParsed(raw: string): ParsedReceipt {
     if (typeof j.amount === "number" && Number.isFinite(j.amount) && j.amount > 0) amount = Math.round(j.amount);
     else if (typeof j.amount === "string") amount = parseVnd(j.amount) ?? (Number(String(j.amount).replace(/[.,\s]/g, "")) || null);
 
-    const ocr = String(j.ocr_text ?? j.ocr ?? j.note ?? "").trim() || raw.slice(0, 2000);
+    let ocr = String(j.ocr_text ?? j.ocr ?? "").trim();
+    if (isBadOcr(ocr)) ocr = "";
+    // Don't use raw JSON blob as note body
+    if (!ocr && !isBadOcr(String(j.note ?? "")) && String(j.note ?? "").length > 40) {
+      ocr = String(j.note).trim();
+    }
     if (!amount) amount = extractAmountFromText(ocr) ?? extractAmountFromText(raw);
 
     const cat = String(j.category ?? "Khác").trim();
-    const description = String(j.description ?? "").trim().slice(0, 200);
+    let description = String(j.description ?? "").trim().slice(0, 200);
+    if (isBadOcr(description)) description = "";
     const merchant = String(j.merchant ?? "").trim().slice(0, 120);
     const category = EXPENSE_CATEGORIES.find((x) => x.toLowerCase() === cat.toLowerCase())
       ?? guessBillCategory(description, merchant + " " + ocr);
 
     if (kind === "unknown" && amount) kind = "expense";
-    if (kind === "unknown" && !amount && ocr.length > 40) kind = "note";
+    if (kind === "unknown" && !amount && !isBadOcr(ocr) && ocr.length >= 12) kind = "note";
     if (kind === "expense" && amount && ocr.length > 280) kind = "mixed";
     if ((kind === "note" || kind === "unknown") && amount && looksLikePayment(ocr + " " + raw)) {
       kind = ocr.length > 200 ? "mixed" : "expense";
     }
+    // kind=note but empty/bad OCR → unknown (force second pass)
+    if ((kind === "note" || kind === "mixed") && isBadOcr(ocr)) kind = amount ? "expense" : "unknown";
 
     return {
       kind,
       amount,
-      description: description || (amount ? "Chi tiêu từ ảnh" : ocr.slice(0, 80)),
+      description: description || (amount ? "Chi tiêu từ ảnh" : (ocr.split("\n")[0] || "").slice(0, 80)),
       category,
       wallet: String(j.wallet ?? "").trim().slice(0, 80),
       merchant,
@@ -221,9 +274,13 @@ function summaryLines(p: ParsedReceipt): string {
   return lines.join("\n");
 }
 
+function hasUsableNote(p: ParsedReceipt): boolean {
+  return !isBadOcr(p.ocr_text) && p.ocr_text.trim().length >= 12;
+}
+
 function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
   const money = Boolean(p.amount && p.amount > 0);
-  const noteable = (p.ocr_text?.trim().length ?? 0) >= 20 || p.kind === "note" || p.kind === "mixed";
+  const noteable = hasUsableNote(p);
 
   if (money && noteable) {
     return [
@@ -256,6 +313,7 @@ function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
 
 /**
  * Analyze any image: payment → expense options; text/doc → note options; mixed → both.
+ * `caption` helps force note intent ("ghi chú giúp a").
  * Returns true if handled (caller should not fall through to "đã lưu tệp").
  */
 export async function handleReceiptImage(
@@ -263,27 +321,53 @@ export async function handleReceiptImage(
   owner: string,
   bytes: ArrayBuffer,
   fileId: number | null,
+  caption = "",
 ): Promise<boolean> {
   if (getS(c, "ai_enabled") !== "1") return false;
 
   let parsed: ParsedReceipt;
   try {
-    parsed = await parseReceiptImage(c, bytes);
+    parsed = await parseReceiptImage(c, bytes, caption);
   } catch (e) {
     console.error("parseReceiptImage", e);
     return false;
   }
 
   const money = Boolean(parsed.amount && parsed.amount > 0 && getS(c, "life_enabled") === "1");
-  const noteable = (parsed.ocr_text?.trim().length ?? 0) >= 20
-    || parsed.kind === "note"
-    || parsed.kind === "mixed";
+  let noteable = hasUsableNote(parsed);
 
-  // Nothing useful
-  if (!money && !noteable) return false;
+  // Caption asks to save note but OCR still empty → one more plain OCR attempt
+  if (!noteable && isNoteCaption(caption)) {
+    try {
+      const ocr = await plainOcrText(c, bytes);
+      if (!isBadOcr(ocr)) {
+        parsed = {
+          ...parsed,
+          kind: money ? "mixed" : "note",
+          ocr_text: ocr.slice(0, 4000),
+          description: ocr.split("\n").map((l) => l.trim()).find((l) => l.length > 1)?.slice(0, 80) || "Từ ảnh",
+        };
+        noteable = true;
+      }
+    } catch (e) {
+      console.error("caption note ocr", e);
+    }
+  }
 
-  // If money disabled but we have OCR → still offer note
-  if (!money && noteable) parsed = { ...parsed, kind: parsed.kind === "unknown" ? "note" : parsed.kind };
+  if (!money && !noteable) {
+    if (isNoteCaption(caption)) {
+      await sendTgText(
+        c,
+        owner,
+        "Em chưa đọc được chữ trong ảnh để lưu ghi chú. Anh gửi lại ảnh rõ chữ hơn hoặc gõ nội dung giúp em nhé.",
+        "system",
+      );
+      return true;
+    }
+    return false;
+  }
+
+  if (!money && noteable) parsed = { ...parsed, kind: "note" };
 
   const id = randomToken(8);
   await savePending(c, id, { ...parsed, exp: now() + PENDING_TTL_SEC, file_id: fileId });
@@ -291,7 +375,7 @@ export async function handleReceiptImage(
   const fact = summaryLines(parsed) + "\nAnh chọn thao tác bên dưới giúp em nhé.";
   const reply = await aiCommandReply(
     c,
-    "Anh vừa gửi ảnh. Em đã đọc nội dung (bám sát fact, không bịa số liệu):\n"
+    "Anh vừa gửi ảnh. Em đã đọc nội dung chữ thật trên ảnh (bám sát, không bịa):\n"
       + summaryLines(parsed)
       + "\nHãy hỏi ngắn gọn anh muốn ghi chi tiêu / lưu ghi chú / cả hai / bỏ qua — nhắc có nút bên dưới.",
     fact,
@@ -302,11 +386,18 @@ export async function handleReceiptImage(
 }
 
 async function saveAsNote(c: Ctx, pending: PendingReceipt): Promise<string> {
-  const body = (pending.ocr_text || pending.note || pending.description || "").trim();
-  if (!body) throw new Error("Không có nội dung để lưu ghi chú");
+  const body = (pending.ocr_text || "").trim();
+  if (isBadOcr(body)) throw new Error("Chưa đọc được chữ trong ảnh để lưu ghi chú");
   const parsed = await aiParseNote(c, body);
-  const title = parsed.title || pending.description || pending.merchant || "Từ ảnh";
-  const n = await createNote(c, title, parsed.body || body, pending.file_id ? [pending.file_id] : [], {
+  // Prefer first meaningful OCR line as title (e.g. "OC"), never "OCR Text"
+  const firstLine = body.split("\n").map((l) => l.replace(/^[-•*]\s*/, "").trim()).find((l) => l.length >= 2 && !isBadOcr(l));
+  let title = (parsed.title && !isBadOcr(parsed.title) ? parsed.title : "")
+    || (pending.description && !isBadOcr(pending.description) ? pending.description : "")
+    || firstLine
+    || "Từ ảnh";
+  if (isBadOcr(title)) title = firstLine || "Từ ảnh";
+  const noteBody = !isBadOcr(parsed.body) && parsed.body.trim() ? parsed.body : body;
+  const n = await createNote(c, title, noteBody, pending.file_id ? [pending.file_id] : [], {
     kind: parsed.kind,
     color: parsed.color,
     pinned: parsed.pinned,
