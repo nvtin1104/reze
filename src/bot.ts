@@ -3,6 +3,7 @@ import { transcribe } from "./ai/audio";
 import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
+import { handleReceiptImage } from "./ai/receipt";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
@@ -94,7 +95,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     return;
   }
 
-  // Photo + caption: vision description when auto_vision is on.
+  // Photo + caption: vision description when auto_vision is on (chat context).
   if (text && !cmd && ingested?.mime.startsWith("image/") && getS(c, "auto_vision") === "1" && getS(c, "ai_enabled") === "1") {
     try {
       const buf = await imageForVision(c, ingested);
@@ -112,6 +113,23 @@ export async function handleUpdate(c: Ctx, upd: Update) {
   if (cmd) {
     const handled = await handleCommand(c, owner, cmd.cmd, cmd.args);
     if (handled) return;
+  }
+
+  // Payment screenshot / biên lai → parse + offer ghi sổ (with or without caption).
+  if (ingested?.mime.startsWith("image/") && getS(c, "life_enabled") === "1") {
+    try {
+      const buf = await imageForVision(c, ingested);
+      if (buf) {
+        const handled = await handleReceiptImage(c, owner, buf, fileRow);
+        if (handled) {
+          await afterReply(c);
+          return;
+        }
+      }
+    } catch (e) {
+      console.error("receipt", e);
+      if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
+    }
   }
 
   // A file with no text gets no AI reply, so confirm it was saved instead of staying silent.

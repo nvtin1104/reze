@@ -1,6 +1,7 @@
 import { executeAction, resolveActions, tryManageMessage, type BotAction } from "./ai/actions";
 import { aiCommandReply, deliverAiReply } from "./ai/chat";
 import { afterReply } from "./ai/memory";
+import { handleReceiptCallback } from "./ai/receipt";
 import { Ctx } from "./config";
 import { handleLoginCallback, handleLoginStart } from "./login";
 import { sendTgText, tg } from "./telegram";
@@ -130,7 +131,7 @@ function slashToAction(cmd: string, args: string): BotAction | null {
   return null;
 }
 
-/** Inline buttons: web-login approval only. */
+/** Inline buttons: web-login approval + receipt record choices. */
 export async function handleCallback(
   c: Ctx,
   cb: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } },
@@ -141,6 +142,13 @@ export async function handleCallback(
   const login = data.match(/^l:([ar]):([A-Za-z0-9]+)$/);
   if (login) {
     const text = await handleLoginCallback(c, login[1], login[2], msg);
+    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
+    return;
+  }
+
+  const receipt = data.match(/^rx:([ynb]):([A-Za-z0-9_-]+)$/);
+  if (receipt) {
+    const text = await handleReceiptCallback(c, receipt[1], receipt[2], msg);
     await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
     return;
   }
