@@ -115,12 +115,21 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     if (handled) return;
   }
 
-  // Image → OCR: chi tiêu và/hoặc ghi chú, rồi hỏi xác nhận bằng nút.
+  // Image → OCR-first (vision), classify (parse model), rồi hỏi xác nhận bằng nút.
   if (ingested?.mime.startsWith("image/") && getS(c, "ai_enabled") === "1") {
     try {
-      const buf = await imageForVision(c, ingested);
-      if (buf) {
-        const handled = await handleReceiptImage(c, owner, buf, fileRow, text);
+      const preview = await imageForVision(c, ingested);
+      const full = await readFile(c, ingested);
+      const primary = preview || full;
+      if (primary) {
+        const handled = await handleReceiptImage(
+          c,
+          owner,
+          primary,
+          fileRow,
+          text,
+          full && preview && full.byteLength !== preview.byteLength ? full : null,
+        );
         if (handled) {
           // Caption like "ghi chú giúp a" already consumed with the image — don't create an empty note from caption alone.
           await afterReply(c);
