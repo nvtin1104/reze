@@ -110,12 +110,55 @@ export function parseVnd(raw: string): number | null {
   return null;
 }
 
-/** Normalize category to one of the 11 standard categories. */
-export function normalizeCategory(cat?: string): ExpenseCategory {
-  if (!cat) return "Khác";
-  const low = cat.trim().toLowerCase();
-  const found = EXPENSE_CATEGORIES.find((x) => x.toLowerCase() === low);
-  return found ?? "Khác";
+function foldCat(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const CATEGORY_ALIASES: Record<string, ExpenseCategory> = {
+  "an uong": "Ăn uống",
+  "do an": "Ăn uống",
+  "do uong": "Ăn uống",
+  "nuoc uong": "Ăn uống",
+  "di cho": "Đi chợ",
+  "di chuyen": "Di chuyển",
+  "nha o": "Nhà ở",
+  "hoa don": "Hóa đơn",
+  "mua sam": "Mua sắm",
+  "suc khoe": "Sức khỏe",
+  "giai tri": "Giải trí",
+  "hoc tap": "Học tập",
+  "cong viec": "Công việc",
+  "gia dinh": "Gia đình & Quà",
+  "gia dinh & qua": "Gia đình & Quà",
+  "tra no": "Trả nợ",
+  khac: "Khác",
+};
+
+/**
+ * Map to a preset category when it matches.
+ * Otherwise keep a short new name so the ledger can grow categories on its own.
+ */
+export function normalizeCategory(cat?: string): string {
+  if (!cat?.trim()) return "Khác";
+  const folded = foldCat(cat);
+  const found = EXPENSE_CATEGORIES.find((x) => foldCat(x) === folded);
+  if (found) return found;
+  if (CATEGORY_ALIASES[folded]) return CATEGORY_ALIASES[folded];
+  const cleaned = cat
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{N}\s&/-]/gu, "")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 40) return "Khác";
+  if (!/\p{L}/u.test(cleaned)) return "Khác";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 /** Generate next sequential code like CT-261124-01 or HD-261124-01. */

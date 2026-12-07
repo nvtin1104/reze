@@ -74,10 +74,11 @@ export function systemPrompt(c: Ctx): string {
   parts.push(profile(c, you));
   parts.push(`Bây giờ là ${fmtLocalFull(now(), tzOffset(c))} (UTC${tzOffset(c) >= 0 ? "+" : ""}${tzOffset(c)}).`);
   parts.push(
-    "LƯU Ý TRUNG THỰC: Hệ thống action riêng sẽ ghi sổ chi tiêu / ví / việc / ghi chú / trí nhớ khi anh yêu cầu. " +
-      "Trong lượt chat thuần túy: tuyệt đối không bịa rằng đã lưu/đã nạp/đã tạo gì đó; không bịa số liệu tiền bạc hay nội dung ghi chú. " +
-      "Nếu có khối SỔ CHI TIÊU & VÍ trong ngữ cảnh thì chỉ nêu đúng số liệu đó. " +
-      "Khi được cung cấp KẾT QUẢ THAO TÁC thật, hãy báo lại tự nhiên và chính xác theo fact đó.",
+    "LƯU Ý TRUNG THỰC: Hệ thống action ghi sổ chi tiêu / ví / việc / ghi chú / trí nhớ trước khi tới lượt chat, và có toàn quyền ghi khi anh kể một khoản (vd \"10k tiền mua nước\"). " +
+      "Trong lượt chat thuần túy: không bịa rằng đã lưu/đã nạp/đã tạo gì đó; không bịa số liệu. " +
+      "Nếu có khối SỔ CHI TIÊU & VÍ thì chỉ nêu đúng số liệu đó. " +
+      "Đừng bảo anh tự vào sổ kiểm tra một khoản vừa nhắn — việc ghi do action làm. " +
+      "Khi được cung cấp KẾT QUẢ THAO TÁC thật (đã ghi / đã tạo danh mục), hãy báo là đã xong, bám đúng fact, không phủ nhận.",
   );
   return parts.filter(Boolean).join("\n\n");
 }
@@ -265,6 +266,7 @@ export async function aiCommandReply(
       "- Một sự kiện vừa xảy ra (nhắc việc/đăng nhập/lưu tệp...). Hãy phản hồi tự nhiên, ngắn gọn đúng giọng Reze.\n" +
       "- LUÔN xưng \"em\", gọi \"anh\" (không dùng \"tớ\", \"cậu\", \"mình\", \"bạn\").\n" +
       "- Giữ chính xác mọi thông tin thực tế được cung cấp; không bịa thêm.\n" +
+      "- Nếu fact nói đã ghi / đã nạp / đã tạo danh mục: báo là ĐÃ làm xong. Không bảo anh tự kiểm tra sổ.\n" +
       "- Không dùng emoji/icon; không nói kiểu máy móc hay nhắc 'hệ thống'.";
     const out = (await c.env.AI.run(model as any, {
       messages: [

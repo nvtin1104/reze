@@ -49,6 +49,7 @@ export function fuzzyPick(raw: string, dict: string[]): string | null {
   for (const cand of dict) {
     const cf = foldVn(cand);
     if (f === cf) return cand;
+    if (f[0] !== cf[0]) continue;
     const d = levenshtein(f, cf);
     if (d < bestD) {
       bestD = d;

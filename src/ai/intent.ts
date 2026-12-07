@@ -109,7 +109,7 @@ function hintFor(kind: ChatIntent["kind"]): string {
     case "emotional":
       return "Ưu tiên lắng nghe và vỗ về trước; đừng vội khuyên hay đổi chủ đề.";
     case "finance":
-      return "Người dùng đang hỏi/nhắc chuyện tiền bạc: dùng đúng số liệu sổ chi tiêu nếu có; nói rõ nếu chưa có dữ liệu. Không tự nhận đã ghi/nạp tiền — việc ghi sổ do hệ thống action xử lý riêng.";
+      return "Nếu đang hỏi số liệu: chỉ dùng số trong sổ, nói ngắn khi chưa có. Đừng bảo người dùng tự kiểm tra sổ cho một khoản vừa kể — ghi sổ do hệ thống action xử lý trước lượt chat này. Không bịa đã ghi khi không có kết quả thao tác.";
     case "notes":
       return "Người dùng đang hỏi thông tin cá nhân/đã lưu: ưu tiên ghi chú liên quan nếu có, không bịa đã lưu khi chưa có action.";
     case "tech":

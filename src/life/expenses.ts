@@ -1,7 +1,7 @@
 import { dropExpenseIndex, indexExpense } from "../ai/rag";
 import { Ctx } from "../config";
 import { now } from "../utils";
-import { ExpenseRow, localNowParts, nextCode, normalizeCategory } from "./types";
+import { EXPENSE_CATEGORIES, ExpenseRow, localNowParts, nextCode, normalizeCategory } from "./types";
 
 export type NewExpenseInput = {
   date?: string;
@@ -92,6 +92,19 @@ export async function createExpenses(c: Ctx, items: NewExpenseInput[]): Promise<
     }
   }
   return created;
+}
+
+/** Preset categories plus any names already stored on expenses. */
+export async function listCategoryNames(c: Ctx): Promise<string[]> {
+  const { results } = await c.env.DB.prepare(
+    `SELECT DISTINCT category AS c FROM expenses WHERE deleted_ms IS NULL AND TRIM(category) != ''`,
+  ).all<{ c: string }>();
+  const preset = new Set(EXPENSE_CATEGORIES.map((x) => x.toLowerCase()));
+  const extra = results
+    .map((r) => r.c.trim())
+    .filter((name) => name && !preset.has(name.toLowerCase()))
+    .sort((a, b) => a.localeCompare(b, "vi"));
+  return [...EXPENSE_CATEGORIES, ...extra];
 }
 
 export async function getExpense(c: Ctx, idOrCode: number | string): Promise<ExpenseRow | null> {

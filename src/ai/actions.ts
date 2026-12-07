@@ -2,7 +2,7 @@ import { addClip } from "../clips";
 import { Ctx, delS, getS, setS, tzOffset } from "../config";
 import { createExpenses, deleteExpense, getExpense, listExpenses, updateExpense } from "../life/expenses";
 import { getLifeSummary } from "../life/stats";
-import { EXPENSE_CATEGORIES, fmtVnd, localNowParts, parseVnd } from "../life/types";
+import { EXPENSE_CATEGORIES, fmtVnd, localNowParts, normalizeCategory, parseVnd } from "../life/types";
 import {
   calcNetBalance,
   deleteWallet,
@@ -22,7 +22,7 @@ import { addMemories, deleteMemory, listMemories } from "./memory";
 import { modelFor } from "./models";
 import { aiParseNote } from "./parse";
 import { searchNotes } from "./rag";
-import { normalizeManageText } from "./typo";
+import { foldVn, normalizeManageText } from "./typo";
 
 const PENDING_KEY = "pending_bot_action";
 const PENDING_TTL_SEC = 180;
@@ -160,7 +160,7 @@ export function looksLikeManage(text: string): boolean {
   if (!t || t.length > 2000) return false;
   if (CONFIRM_RE.test(t) || CANCEL_RE.test(t)) return true;
   if (MANAGE_RE.test(t)) return true;
-  if (AMOUNT_RE.test(t) && /(ví|tiền|mặt|momo|chi|nạp|thêm|rút|chuyển|ngân\s*hàng|bank)/i.test(t)) return true;
+  if (AMOUNT_RE.test(t) && /(ví|tiền|mặt|momo|chi|tiêu|mua|ăn|uống|cafe|cà\s*phê|nước|phở|cơm|nạp|thêm|rút|chuyển|ngân\s*hàng|bank)/i.test(t)) return true;
   return false;
 }
 
@@ -218,7 +218,8 @@ function markConfirmed(a: BotAction): BotAction {
 
 function amountToken(rest: string): string | null {
   const m = rest.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|củ|cu)\b/i)
-    || rest.match(/(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:đ|d|vnd)\b/i);
+    || rest.match(/(\d{1,3}(?:[.,]\d{3})+)\s*(?:đ|d|vnd|đồng)?\b/i)
+    || rest.match(/(\d+)\s*(?:đ|d|vnd|đồng)\b/i);
   return m?.[0] ?? null;
 }
 
@@ -230,17 +231,76 @@ function cleanWalletName(raw: string): string {
     .trim();
 }
 
+function deriveCategoryName(desc: string): string | null {
+  const cleaned = desc
+    .replace(/\b(?:mua|chi|tiêu|tiền|cho|vừa|mới|hết|rồi|anh|em|cái|món|giúp|với|nhé|nha|ạ|của|một|ly|chai|gói|hộp)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 28) return null;
+  if (!/\p{L}/u.test(cleaned)) return null;
+  return normalizeCategory(cleaned);
+}
+
+/** Preset match when obvious; otherwise a new short category name (not forced to Khác). */
 function guessCategory(desc: string): string {
-  const d = desc.toLowerCase();
-  if (/phở|cơm|bún|ăn|cafe|cà\s*phê|trà|ăn\s*sáng|lunch|dinner|đồ\s*ăn/.test(d)) return "Ăn uống";
-  if (/grab|xe|xăng|taxi|bus|ship|grabbike|be\b|gojek/.test(d)) return "Di chuyển";
-  if (/điện|nước|net|wifi|hóa\s*đơn|bill|cước/.test(d)) return "Hóa đơn";
-  if (/thuốc|khám|bệnh|sức\s*khỏe/.test(d)) return "Sức khỏe";
-  if (/game|phim|netflix|spotify|giải\s*trí/.test(d)) return "Giải trí";
-  if (/học|sách|khóa\s*học|course/.test(d)) return "Học tập";
-  if (/chợ|siêu\s*thị|vinmart|go!|coop/.test(d)) return "Đi chợ";
-  if (/mua|shopee|lazada|tiki/.test(d)) return "Mua sắm";
+  const d = foldVn(desc);
+  if (/tien\s*dien|tien\s*nuoc(?!\s*(?:uong|ngot|suoi|khoang|ep))|hoa\s*don|\bbill\b|cuoc|wifi|internet|dien\s*luc|\bevn\b/.test(d)) return "Hóa đơn";
+  if (/nuoc\s*(?:uong|ngot|suoi|khoang|ep|cam|dua|tang\s*luc)|tra\s*sua|cafe|ca\s*phe|sting|pepsi|coca|7\s*up|(?:^|\s)(?:mua\s+)?nuoc(?:\s|$)/.test(d)) return "Ăn uống";
+  if (/\bpho\b|\bcom\b|\bbun\b|\ban\b|an\s*sang|lunch|dinner|do\s*an|\bbanh\b|mua\s*sua|sua\s*(?:tuoi|dac|chua|bot)/.test(d)) return "Ăn uống";
+  if (/grab|\bxe\b|xang|taxi|bus|ship|grabbike|\bbe\b|gojek/.test(d)) return "Di chuyển";
+  if (/thuoc|kham|benh|suc\s*khoe/.test(d)) return "Sức khỏe";
+  if (/game|phim|netflix|spotify|giai\s*tri/.test(d)) return "Giải trí";
+  if (/\bhoc\b|sach|khoa\s*hoc|course/.test(d)) return "Học tập";
+  if (/\bdi\s*cho\b|sieu\s*thi|vinmart|coop/.test(d)) return "Đi chợ";
+  if (/\bmua\b|shopee|lazada|tiki/.test(d)) return "Mua sắm";
+  const derived = deriveCategoryName(desc);
+  if (derived && derived !== "Khác") return derived;
   return "Khác";
+}
+
+function isMoneyQuestion(t: string): boolean {
+  if (/[?]/.test(t)) return true;
+  return /(?:bao nhiêu|tại sao|sao lại|là gì|kiểm tra|xem lại|đã (?:ghi|cập nhật)|có trong sổ|đắt không|rẻ không)/i.test(t)
+    || /^(?:còn|hỏi|cho\s+hỏi)\b/i.test(t);
+}
+
+function spendDescription(t: string): string {
+  const token = amountToken(t);
+  let desc = (token ? t.replace(token, " ") : t).replace(/\s+/g, " ").trim();
+  for (let i = 0; i < 4; i++) {
+    const next = desc
+      .replace(/^(?:vừa|mới|hết|anh|em|ơi|ghi|giúp(?:\s*em)?|cho)\s+/i, "")
+      .replace(/^tiền\s+(?=mua\b|chi\b|tiêu\b|ăn\b|uống\b|nước\s*(?:uống|ngọt|suối|khoáng|ép))/i, "")
+      .replace(/\s+(?:rồi|nha|nhé|ạ|giúp|với|nhé)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (next === desc) break;
+    desc = next;
+  }
+  return desc || "Chi tiêu";
+}
+
+/**
+ * Amount-first / narrative spends the verb-prefix rule misses:
+ * "10k tiền mua nước", "cafe 35k", "hết 20k gửi xe".
+ */
+function looseSpendAction(t: string): BotAction | null {
+  if (t.length > 120 || isMoneyQuestion(t)) return null;
+  if (/(?:nạp|cộng|rút|chuyển|trả\s*nợ|đối\s*soát|ngân\s*sách)\b/i.test(t)) return null;
+  if (/^(?:thêm|xem|số\s*dư|ví|nhớ|quên|nhắc|todo|note|ghi\s*chú|copy|clip)\b/i.test(t)) return null;
+  const amount = extractAmount(t);
+  if (!amount || amount <= 0) return null;
+  const description = spendDescription(t);
+  if (!/\p{L}{2,}/u.test(description)) return null;
+  if (/^(?:tiền|ví|mặt|ok|oke|ừ|uh|à|ạ|hả|vậy|thế|rồi|đi|em|anh)$/i.test(description)) return null;
+  const walletHint = t.match(/\b(momo|zalopay|tiền\s*mặt|tm|banking|vcb|tpbank)\b/i)?.[1];
+  return {
+    type: "expense.create",
+    amount,
+    description,
+    wallet: walletHint,
+    category: guessCategory(description),
+  };
 }
 
 /** Fast path for common Vietnamese money / task phrases (no LLM). */
@@ -397,6 +457,9 @@ export function heuristicActions(text: string): BotAction[] {
     return [{ type: "todo.create", title: todo[1].trim(), when: null }];
   }
 
+  const narrative = looseSpendAction(t);
+  if (narrative) return [narrative];
+
   return [];
 }
 
@@ -411,7 +474,11 @@ export async function parseActionsAi(c: Ctx, text: string): Promise<BotAction[]>
     `Bây giờ là ${fmtLocalFull(now(), off)} (giờ địa phương).\n` +
     `Bạn trích xuất thao tác quản lý từ tin nhắn người dùng. Chỉ trả JSON: {"actions":[...]}.\n` +
     `Ví hiện có: ${walletNames}.\n` +
-    `Danh mục chi: ${cats}.\n` +
+    `Danh mục có sẵn: ${cats}.\n` +
+    `Bạn có toàn quyền phân tích và ghi. Tin tường thuật chi tiêu vẫn là thao tác, không cần chữ "ghi"/"chi": ` +
+    `"10k tiền mua nước", "cafe 35k", "vừa mua nước 10 nghìn", "hết 20k gửi xe" → expense.create.\n` +
+    `Chỉ trả {"actions":[]} khi là câu hỏi, chào hỏi, hoặc trò chuyện (có "?", "bao nhiêu", "còn không", "tại sao"). Không hỏi lại, không bảo người dùng tự kiểm tra sổ.\n` +
+    `category: dùng danh mục có sẵn nếu khớp. Nếu không khớp, đặt tên mới ngắn (2–4 chữ tiếng Việt) — hệ thống tự tạo danh mục đó, đừng ép "Khác" khi nội dung cụ thể.\n` +
     `Các type hợp lệ:\n` +
     `- expense.create {amount, description?, category?, wallet?, date?, merchant?, note?}\n` +
     `- expense.delete {id?|code?|query?}\n` +
@@ -435,8 +502,7 @@ export async function parseActionsAi(c: Ctx, text: string): Promise<BotAction[]>
     `- memory.add {text}\n` +
     `- memory.forget {query?|id?}\n` +
     `- clip.add {text}\n` +
-    `amount là số VND nguyên (500000) hoặc chuỗi "500k". Nếu chỉ hỏi/trò chuyện không thao tác → {"actions":[]}.\n` +
-    `Không giải thích.`;
+    `amount là số VND nguyên (10000) hoặc chuỗi "10k". Không giải thích.`;
 
   try {
     const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
@@ -802,10 +868,13 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         if (!(action.amount > 0)) return { status: "need_info", fact: "Anh cho em số tiền chi nhé." };
         const w = await resolveWallet(c, action.wallet);
         const desc = (action.description || action.category || "Chi tiêu").trim();
+        const explicit = action.category ? normalizeCategory(action.category) : "";
+        const guessed = guessCategory(desc);
+        const category = explicit && explicit !== "Khác" ? explicit : guessed;
         const [created] = await createExpenses(c, [{
           amount: action.amount,
           description: desc,
-          category: action.category,
+          category,
           wallet_id: w.id,
           date: action.date,
           merchant: action.merchant,
@@ -814,10 +883,12 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         }]);
         const bal = await listWalletBalances(c);
         const wb = bal.find((x) => x.id === w.id);
+        const catName = created?.category || category;
+        const isNew = catName && !(EXPENSE_CATEGORIES as readonly string[]).includes(catName);
         return {
           status: "ok",
           fact: `Đã ghi chi ${created?.code ?? ""}: ${desc} ${fmtVnd(action.amount)} từ ví ${w.name}`
-            + (created?.category ? ` (${created.category})` : "")
+            + (catName ? (isNew ? `. Đã tạo danh mục mới "${catName}"` : ` (${catName})`) : "")
             + `. Số dư ${w.name}: ${fmtVnd(wb?.current_balance ?? 0)}.`,
         };
       }
@@ -1020,8 +1091,8 @@ export async function executeActions(c: Ctx, actions: BotAction[]): Promise<Acti
 
 /**
  * Main entry: try to manage from a user message.
- * Mutating actions are staged for confirm (inline buttons or trả lời có/không).
- * Returns null if not a manage intent / no actions (caller should fall through to normal chat).
+ * Spend and other writes run immediately. Deletes still wait for confirm.
+ * Returns null when the message is ordinary chat.
  */
 export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResult | null> {
   const t = text.trim();
@@ -1034,7 +1105,10 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResu
     return { outcomes, facts: outcomes.map((o) => o.fact).join("\n") };
   }
 
-  if (!looksLikeManage(t) && !pending) return null;
+  const quick = heuristicActions(normalizeManageText(t)).filter(
+    (a) => a.type !== "confirm.execute" && a.type !== "confirm.cancel",
+  );
+  if (!looksLikeManage(t) && !pending && !quick.length) return null;
 
   const actions = await resolveActions(c, t);
   if (!actions.length) {

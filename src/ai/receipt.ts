@@ -1,6 +1,6 @@
 import { Ctx, delS, getS, setS } from "../config";
 import { createExpenses } from "../life/expenses";
-import { EXPENSE_CATEGORIES, fmtVnd, parseVnd } from "../life/types";
+import { EXPENSE_CATEGORIES, fmtVnd, normalizeCategory, parseVnd } from "../life/types";
 import { listWalletBalances, recordTransfer, resolveWallet } from "../life/wallets";
 import { createNote, noteTitle } from "../notes";
 import { InlineKeyboard, sendTgText, tg } from "../telegram";
@@ -260,11 +260,11 @@ function looksLikePayment(text: string): boolean {
 
 function guessBillCategory(desc: string, merchant: string): string {
   const d = `${desc} ${merchant}`.toLowerCase();
-  if (/điện|evn|điện\s*lực|power/.test(d)) return "Hóa đơn";
-  if (/nước|cước|internet|wifi|viettel|vnpt|fpt|học\s*phí|đại\s*học|luật/.test(d)) return "Hóa đơn";
+  if (/điện|evn|điện\s*lực|power|tiền\s*nước|cước|internet|wifi|viettel|vnpt|fpt|học\s*phí|đại\s*học/.test(d)) return "Hóa đơn";
+  if (/nước\s*(?:uống|ngọt|suối|khoáng)|trà\s*sữa|cafe|cà\s*phê|(?:^|\s)(?:mua\s+)?nước(?:\s|$)/.test(d)) return "Ăn uống";
   if (/grab|be\b|xăng|taxi/.test(d)) return "Di chuyển";
-  if (/shopee|lazada|tiki|mua/.test(d)) return "Mua sắm";
   if (/phở|cơm|cafe|ăn/.test(d)) return "Ăn uống";
+  if (/shopee|lazada|tiki|mua/.test(d)) return "Mua sắm";
   return "Khác";
 }
 
@@ -321,7 +321,7 @@ async function classifyOcrText(c: Ctx, ocr: string, caption: string): Promise<Pa
             + "Chỉ trả JSON, không markdown:\n"
             + '{"kind":"expense"|"transfer"|"topup"|"note"|"mixed","amount":number|null,'
             + '"description":"...","category":"...","wallet":"...","merchant":"..."}\n'
-            + `- category một trong: ${cats}\n`
+            + `- category: ưu tiên một trong: ${cats}. Không khớp thì đặt tên danh mục mới ngắn (hệ thống sẽ tạo), đừng ép "Khác" khi nội dung cụ thể.\n`
             + `- wallet gần đúng: ${walletNames}\n`
             + "- expense/transfer/topup nếu có thanh toán/số tiền; note nếu chỉ tài liệu/danh sách; mixed nếu vừa tiền vừa chữ dài.\n"
             + "- amount là VND nguyên hoặc null. Không bịa số không có trong OCR.\n"
@@ -354,8 +354,9 @@ async function classifyOcrText(c: Ctx, ocr: string, caption: string): Promise<Pa
     else if (typeof j.amount === "string") amount = parseVnd(j.amount) ?? amount;
 
     const cat = String(j.category ?? "").trim();
-    const category = EXPENSE_CATEGORIES.find((x) => x.toLowerCase() === cat.toLowerCase())
-      ?? guessBillCategory(String(j.description ?? ""), String(j.merchant ?? "") + " " + ocr);
+    const named = cat ? normalizeCategory(cat) : "";
+    const guessed = guessBillCategory(String(j.description ?? ""), String(j.merchant ?? "") + " " + ocr);
+    const category = named && named !== "Khác" ? named : guessed;
 
     let finalKind = kind;
     // Always surface money when OCR has a payment + amount

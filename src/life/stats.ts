@@ -67,7 +67,7 @@ export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSum
   const thisMap = new Map(catThis.results.map((r) => [r.category, r]));
   const prevMap = new Map(catPrev.results.map((r) => [r.category, r.s]));
 
-  const categories: CategoryStat[] = EXPENSE_CATEGORIES.map((cat) => {
+  const statFor = (cat: string): CategoryStat => {
     const curRow = thisMap.get(cat);
     const tm = curRow?.s ?? 0;
     const pm = prevMap.get(cat) ?? 0;
@@ -79,7 +79,16 @@ export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSum
       pct: monthSpent > 0 ? Math.round((tm / monthSpent) * 1000) / 10 : 0,
       tx_count: curRow?.n ?? 0,
     };
-  });
+  };
+  const known = new Set<string>(EXPENSE_CATEGORIES);
+  const categories: CategoryStat[] = EXPENSE_CATEGORIES.map(statFor);
+  const extra = [...new Set([...thisMap.keys(), ...prevMap.keys()])]
+    .filter((cat) => cat && !known.has(cat))
+    .sort((a, b) => a.localeCompare(b, "vi"));
+  for (const cat of extra) {
+    const row = statFor(cat);
+    if (row.this_month > 0 || row.prev_month > 0) categories.push(row);
+  }
 
   // Average per day: elapsed days for current month, or full days for past months
   const [yy, mm] = month.split("-").map(Number);

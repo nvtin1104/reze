@@ -1,7 +1,6 @@
 import { Ctx, setS } from "../config";
-import { createExpenses, deleteExpense, listExpenses, updateExpense } from "../life/expenses";
+import { createExpenses, deleteExpense, listCategoryNames, listExpenses, updateExpense } from "../life/expenses";
 import { exportLifeCsv, getLifeSummary } from "../life/stats";
-import { EXPENSE_CATEGORIES } from "../life/types";
 import {
   createWallet,
   deleteTransfer,
@@ -23,18 +22,19 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
   // Single batched endpoint for the dedicated Finance Workspace (1 HTTP call instead of 3)
   if (p === "/api/life/dashboard" && method === "GET") {
     const month = url.searchParams.get("month") ?? undefined;
-    const [summary, expenses, transfers] = await Promise.all([
+    const [summary, expenses, transfers, categories] = await Promise.all([
       getLifeSummary(c, month),
       listExpenses(c, { month, limit: 300 }),
       listTransfers(c, 100, month),
+      listCategoryNames(c),
     ]);
-    return json({ summary, expenses, transfers, meta: { categories: EXPENSE_CATEGORIES } });
+    return json({ summary, expenses, transfers, meta: { categories } });
   }
 
   if (p === "/api/life/summary" && method === "GET") {
     const month = url.searchParams.get("month") ?? undefined;
-    const summary = await getLifeSummary(c, month);
-    return json({ ...summary, meta: { categories: EXPENSE_CATEGORIES } });
+    const [summary, categories] = await Promise.all([getLifeSummary(c, month), listCategoryNames(c)]);
+    return json({ ...summary, meta: { categories } });
   }
 
   if (p === "/api/life/budget" && method === "PUT") {
