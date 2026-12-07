@@ -563,7 +563,8 @@ async function saveAsTopup(
 ): Promise<string> {
   if (!(pending.amount && pending.amount > 0)) throw new Error("Chưa đọc được số tiền để ghi nhận");
   if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt");
-  const w = await resolveWallet(c, pending.wallet || "vcb");
+  const hinted = pending.wallet?.trim();
+  const w = await resolveWallet(c, hinted || "vcb", { create: Boolean(hinted) });
   const desc = pending.description || pending.merchant || "Tiền vào";
   const { wallets } = await recordTransfer(c, {
     date: pending.txn_date || undefined,
@@ -574,6 +575,7 @@ async function saveAsTopup(
   const bal = wallets.find((x) => x.id === w.id);
   const when = pending.txn_date ? ` lúc ${pending.txn_date}${pending.txn_time ? " " + pending.txn_time : ""}` : "";
   return `Đã nạp ${fmtVnd(pending.amount)} vào ví ${w.name}: ${desc}${when}.`
+    + (w.created ? ` Đã tạo ví mới "${w.name}" (0đ).` : "")
     + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "");
 }
 
@@ -587,7 +589,8 @@ async function saveAsExpense(
   if (!(pending.amount && pending.amount > 0)) throw new Error("Chưa đọc được số tiền để ghi chi");
   if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt");
   const category = categoryOverride || pending.category;
-  const w = await resolveWallet(c, pending.wallet || "momo");
+  const hinted = pending.wallet?.trim();
+  const w = await resolveWallet(c, hinted || "momo", { create: Boolean(hinted) });
   const desc = pending.description || pending.merchant || "Chi tiêu từ ảnh";
   const [created] = await createExpenses(c, [{
     amount: pending.amount,
@@ -606,6 +609,7 @@ async function saveAsExpense(
   const acct = pending.balance ? ` Số dư TK sau GD: ${fmtVnd(pending.balance)}.` : "";
   return `Đã ghi ${created?.code ?? "chi tiêu"}: ${desc} ${fmtVnd(pending.amount)} `
     + `(${category}) từ ví ${w.name}${when}.`
+    + (w.created ? ` Đã tạo ví mới "${w.name}" (0đ).` : "")
     + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "")
     + acct;
 }

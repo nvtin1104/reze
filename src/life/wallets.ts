@@ -111,49 +111,79 @@ export async function updateWalletInitialBalance(c: Ctx, id: number, initialBala
   return getWalletById(c, id);
 }
 
-/**
- * Resolve a wallet name or alias string (longest alias matches first, e.g. "vts momo" before "momo").
- * Falls back to `life_default_wallet` ("Tiền mặt") if no match is found.
- */
-export async function resolveWallet(c: Ctx, hint?: string | null): Promise<WalletBalance> {
-  const wallets = await listWalletBalances(c);
-  if (!wallets.length) throw new Error("Chưa có ví nào trong CSDL (cần chạy migration 0002_life.sql)");
+const WALLET_NOISE = /^(?:mua|chi|tiêu|nạp|rút|chuyển|ăn|uống|cafe|nước|khác|tiền)$/i;
 
-  if (hint && hint.trim()) {
-    // Fix telex/typos first ("mawjtj"→"mặt", "ngan hang"→"ngân hàng")
-    const cleaned = normalizeManageText(hint);
-    const candidates = [cleaned, hint.trim()].filter(Boolean);
-    for (const cand of candidates) {
-      const low = cand.toLowerCase();
-      const exact = wallets.find((w) => w.name.toLowerCase() === low);
-      if (exact) return exact;
+/** Turn a spoken wallet hint into a storable name, or null if it is not a name. */
+export function tidyWalletName(raw: string): string | null {
+  let s = normalizeManageText(raw).replace(/^ví\s+/i, "").replace(/^(?:vào|từ|sang|ở)\s+/i, "").trim();
+  s = s.replace(/\s+/g, " ");
+  if (!s || s.length < 2 || s.length > 40) return null;
+  if (s.split(/\s+/).length > 4) return null;
+  if (!/\p{L}/u.test(s) || WALLET_NOISE.test(s)) return null;
+  if (/[A-ZĂÂÊÔƠƯĐ]/.test(s)) return s;
+  return s.replace(/(^|\s)(\p{L})/gu, (_, sp: string, ch: string) => sp + ch.toUpperCase());
+}
 
-      const pairs: { alias: string; wallet: WalletBalance }[] = [];
-      for (const w of wallets) {
-        pairs.push({ alias: w.name.toLowerCase(), wallet: w });
-        try {
-          const arr = JSON.parse(w.aliases || "[]") as string[];
-          for (const a of arr) if (a.trim()) pairs.push({ alias: a.trim().toLowerCase(), wallet: w });
-        } catch { /* ignore bad aliases json */ }
-      }
-      pairs.sort((a, b) => b.alias.length - a.alias.length);
-      for (const p of pairs) {
-        if (low === p.alias || low.includes(p.alias) || p.alias.includes(low)) return p.wallet;
-      }
+function matchWallet(wallets: WalletBalance[], hint: string): WalletBalance | null {
+  const cleaned = normalizeManageText(hint);
+  const candidates = [cleaned, hint.trim()].filter(Boolean);
+  for (const cand of candidates) {
+    const low = cand.toLowerCase();
+    const exact = wallets.find((w) => w.name.toLowerCase() === low);
+    if (exact) return exact;
 
-      const fuzzy = fuzzyMatchWalletHint(cand, wallets);
-      if (fuzzy) {
-        const w = wallets.find((x) => x.id === fuzzy.id);
-        if (w) return w;
-      }
+    const pairs: { alias: string; wallet: WalletBalance }[] = [];
+    for (const w of wallets) {
+      pairs.push({ alias: w.name.toLowerCase(), wallet: w });
+      try {
+        const arr = JSON.parse(w.aliases || "[]") as string[];
+        for (const a of arr) if (a.trim()) pairs.push({ alias: a.trim().toLowerCase(), wallet: w });
+      } catch { /* ignore bad aliases json */ }
     }
-    // Bare "mặt" after typo fix → default cash wallet
-    if (/^(mặt|tiền\s*mặt|tm|cash)$/i.test(cleaned)) {
-      const cash = wallets.find((w) => /tiền\s*mặt/i.test(w.name));
-      if (cash) return cash;
+    pairs.sort((a, b) => b.alias.length - a.alias.length);
+    for (const p of pairs) {
+      if (low === p.alias || low.includes(p.alias) || p.alias.includes(low)) return p.wallet;
+    }
+
+    const fuzzy = fuzzyMatchWalletHint(cand, wallets);
+    if (fuzzy) {
+      const w = wallets.find((x) => x.id === fuzzy.id);
+      if (w) return w;
     }
   }
+  if (/^(mặt|tiền\s*mặt|tm|cash)$/i.test(cleaned)) {
+    return wallets.find((w) => /tiền\s*mặt/i.test(w.name)) ?? null;
+  }
+  return null;
+}
 
+export type ResolvedWallet = WalletBalance & { created?: boolean };
+
+/**
+ * Resolve a wallet name or alias (longest alias first, e.g. "vts momo" before "momo").
+ * With `create`, an explicit unknown name becomes a new wallet at 0đ.
+ * With `strict`, an unknown name is an error instead of the default wallet.
+ * Otherwise falls back to `life_default_wallet` ("Tiền mặt").
+ */
+export async function resolveWallet(
+  c: Ctx,
+  hint?: string | null,
+  opts?: { create?: boolean; strict?: boolean },
+): Promise<ResolvedWallet> {
+  const wallets = await listWalletBalances(c);
+  if (hint && hint.trim()) {
+    const found = wallets.length ? matchWallet(wallets, hint) : null;
+    if (found) return found;
+    if (opts?.create) {
+      const name = tidyWalletName(hint);
+      if (!name) throw new Error(`Em chưa nhận ra tên ví "${hint.trim()}".`);
+      const created = await createWallet(c, { name, initial_balance: 0 });
+      return { ...created, created: true };
+    }
+    if (opts?.strict) throw new Error(`Không thấy ví "${hint.trim()}".`);
+  }
+
+  if (!wallets.length) throw new Error("Chưa có ví nào trong CSDL (cần chạy migration 0002_life.sql)");
   const defName = getS(c, "life_default_wallet").trim().toLowerCase() || "tiền mặt";
   return wallets.find((w) => w.name.toLowerCase() === defName) ?? wallets[0];
 }

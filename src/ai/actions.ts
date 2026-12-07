@@ -9,9 +9,11 @@ import {
   formatWalletLine,
   listWalletBalances,
   payDebt,
+  createWallet,
   reconcileWallet,
   recordTransfer,
   resolveWallet,
+  tidyWalletName,
 } from "../life/wallets";
 import { createNote, deleteNote, getNote, listNotes, noteTitle, updateNote } from "../notes";
 import { tg } from "../telegram";
@@ -54,6 +56,7 @@ export type BotAction =
   | { type: "wallet.transfer"; amount: number; from?: string; to?: string; note?: string; date?: string }
   | { type: "wallet.pay_debt"; amount: number; from?: string; to?: string; note?: string; date?: string }
   | { type: "wallet.reconcile"; amount: number; wallet?: string }
+  | { type: "wallet.create"; name: string; is_debt?: boolean }
   | { type: "wallet.delete"; wallet?: string; confirmed?: boolean }
   | { type: "budget.set"; amount: number }
   | { type: "life.summary" }
@@ -117,6 +120,8 @@ export function previewActions(actions: BotAction[]): string {
         return `Trả nợ ${fmtVnd(a.amount)} từ ${a.from || "tiền mặt"} vào ${a.to || "VTS"}`;
       case "wallet.reconcile":
         return `Đối soát ${a.wallet || "ví"} → ${fmtVnd(a.amount)}`;
+      case "wallet.create":
+        return `Tạo ví ${a.name}${a.is_debt ? " (ví nợ)" : ""}`;
       case "wallet.delete":
         return `Xóa ví ${a.wallet || "?"}`;
       case "expense.create":
@@ -167,7 +172,7 @@ export function looksLikeManage(text: string): boolean {
 const CONFIRM_RE = /^(?:có|ok|oke|okay|ừ|ừm|đúng|xác\s*nhận|confirm|yes|y|được|làm\s*đi|ok\s*em)[\s!.]*$/i;
 const CANCEL_RE = /^(?:không|hủy|huỷ|thôi|cancel|no|n|đừng)[\s!.]*$/i;
 const MANAGE_RE =
-  /(?:thêm\s+\d|nạp\s+|cộng\s+\d|rút\s+\d|chi\s+\d|tiêu\s+\d|mua\s+\d|chuyển\s+\d|trả\s*nợ|đối\s*soát|ngân\s*sách|số\s*dư|xem\s*ví|ghi\s*chú|tìm\s*ghi\s*chú|note\b|nhắc\s+|todo\b|danh\s*sách\s*việc|nhớ\s*[:：]|nhớ\s+rằng|quên\s*[:：]|clip\b|copy\s+|xóa\s+|xoá\s+|sửa\s+|cập\s*nhật|check\s*todo|check\s*note)/i;
+  /(?:thêm\s+\d|nạp\s+|cộng\s+\d|rút\s+\d|chi\s+\d|tiêu\s+\d|mua\s+\d|chuyển\s+\d|trả\s*nợ|đối\s*soát|ngân\s*sách|số\s*dư|xem\s*ví|tạo\s+ví|thêm\s+ví|ghi\s*chú|tìm\s*ghi\s*chú|note\b|nhắc\s+|todo\b|danh\s*sách\s*việc|nhớ\s*[:：]|nhớ\s+rằng|quên\s*[:：]|clip\b|copy\s+|xóa\s+|xoá\s+|sửa\s+|cập\s*nhật|check\s*todo|check\s*note)/i;
 const AMOUNT_RE = /(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|củ|cu|đ|vnd)?/i;
 
 function extractAmount(raw: string): number | null {
@@ -209,6 +214,10 @@ async function savePending(c: Ctx, actions: BotAction[], summary: string) {
 
 async function clearPending(c: Ctx) {
   await delS(c, PENDING_KEY);
+}
+
+function freshWallet(w: { created?: boolean; name: string }): string {
+  return w.created ? ` Đã tạo ví mới "${w.name}" (0đ).` : "";
 }
 
 function markConfirmed(a: BotAction): BotAction {
@@ -308,6 +317,14 @@ export function heuristicActions(text: string): BotAction[] {
   const t = normalizeManageText(text);
   if (CONFIRM_RE.test(t)) return [{ type: "confirm.execute" }];
   if (CANCEL_RE.test(t)) return [{ type: "confirm.cancel" }];
+
+  const newWallet = t.match(/^(?:tạo|thêm)\s+ví\s+(.+)$/i);
+  if (newWallet) {
+    const raw = newWallet[1].replace(/\s+giúp.*$/i, "").trim();
+    const isDebt = /(?:^|\s)(?:nợ|trả\s*sau)(?:\s|$)/i.test(raw);
+    const name = raw.replace(/^(?:nợ|trả\s*sau)\s+/i, "").trim() || raw;
+    if (name) return [{ type: "wallet.create", name, is_debt: isDebt || undefined }];
+  }
 
   // Topup: "thêm/nạp/cộng 500k vào tiền mặt" (not a transfer)
   const topup = t.match(
@@ -473,7 +490,7 @@ export async function parseActionsAi(c: Ctx, text: string): Promise<BotAction[]>
   const sys =
     `Bây giờ là ${fmtLocalFull(now(), off)} (giờ địa phương).\n` +
     `Bạn trích xuất thao tác quản lý từ tin nhắn người dùng. Chỉ trả JSON: {"actions":[...]}.\n` +
-    `Ví hiện có: ${walletNames}.\n` +
+    `Ví hiện có: ${walletNames}. Nếu anh nêu ví chưa có, vẫn ghi đúng tên — hệ thống tự tạo ví mới số dư 0đ. Không bịa tên ví khi anh không nói.\n` +
     `Danh mục có sẵn: ${cats}.\n` +
     `Bạn có toàn quyền phân tích và ghi. Tin tường thuật chi tiêu vẫn là thao tác, không cần chữ "ghi"/"chi": ` +
     `"10k tiền mua nước", "cafe 35k", "vừa mua nước 10 nghìn", "hết 20k gửi xe" → expense.create.\n` +
@@ -488,6 +505,7 @@ export async function parseActionsAi(c: Ctx, text: string): Promise<BotAction[]>
     `- wallet.transfer {amount, from?, to?, note?, date?}\n` +
     `- wallet.pay_debt {amount, from?, to?, note?, date?}  // trả nợ VTS/ví trả sau bằng tiền mặt; from=ví thường, to=ví nợ (vd to:"vts")\n` +
     `- wallet.reconcile {amount, wallet?}  // đối soát số dư thực tế\n` +
+    `- wallet.create {name, is_debt?}  // tạo ví mới; is_debt true nếu là ví nợ/trả sau\n` +
     `- wallet.delete {wallet?}\n` +
     `- budget.set {amount}\n` +
     `- life.summary {}\n` +
@@ -566,6 +584,11 @@ function normalizeAction(raw: unknown): BotAction | null {
     case "wallet.reconcile":
       if (amount == null) return null;
       return { type, amount, wallet: str(o.wallet) };
+    case "wallet.create": {
+      const name = str(o.name) || str(o.wallet);
+      if (!name) return null;
+      return { type, name, is_debt: o.is_debt === true || o.is_debt === 1 || o.is_debt === "1" };
+    }
     case "wallet.delete":
       return { type, wallet: str(o.wallet) };
     case "budget.set": {
@@ -708,7 +731,7 @@ function endOfTodaySec(c: Ctx): number {
 const FINANCE_TYPES = new Set([
   "expense.create", "expense.delete", "expense.update",
   "wallet.topup", "wallet.withdraw", "wallet.transfer", "wallet.pay_debt",
-  "wallet.reconcile", "wallet.delete", "budget.set", "life.summary",
+  "wallet.reconcile", "wallet.create", "wallet.delete", "budget.set", "life.summary",
 ]);
 
 export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOutcome> {
@@ -741,7 +764,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
 
       case "wallet.topup": {
         if (!(action.amount > 0)) return { status: "need_info", fact: "Anh cho em số tiền cần nạp nhé." };
-        const w = await resolveWallet(c, action.wallet);
+        const w = await resolveWallet(c, action.wallet, { create: Boolean(action.wallet?.trim()) });
         const { wallets } = await recordTransfer(c, {
           to_wallet_id: w.id,
           amount: action.amount,
@@ -751,13 +774,13 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         const bal = wallets.find((x) => x.id === w.id);
         return {
           status: "ok",
-          fact: `Đã nạp ${fmtVnd(action.amount)} vào ví ${w.name}. Số dư hiện tại: ${fmtVnd(bal?.current_balance ?? 0)}.`,
+          fact: `Đã nạp ${fmtVnd(action.amount)} vào ví ${w.name}. Số dư hiện tại: ${fmtVnd(bal?.current_balance ?? 0)}.${freshWallet(w)}`,
         };
       }
 
       case "wallet.withdraw": {
         if (!(action.amount > 0)) return { status: "need_info", fact: "Anh cho em số tiền cần rút nhé." };
-        const w = await resolveWallet(c, action.wallet);
+        const w = await resolveWallet(c, action.wallet, { create: Boolean(action.wallet?.trim()) });
         const { wallets } = await recordTransfer(c, {
           from_wallet_id: w.id,
           amount: action.amount,
@@ -767,7 +790,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         const bal = wallets.find((x) => x.id === w.id);
         return {
           status: "ok",
-          fact: `Đã rút ${fmtVnd(action.amount)} từ ví ${w.name}. Số dư hiện tại: ${fmtVnd(bal?.current_balance ?? 0)}.`,
+          fact: `Đã rút ${fmtVnd(action.amount)} từ ví ${w.name}. Số dư hiện tại: ${fmtVnd(bal?.current_balance ?? 0)}.${freshWallet(w)}`,
         };
       }
 
@@ -776,8 +799,12 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         if (!action.to && !action.from) {
           return { status: "need_info", fact: "Anh nói rõ chuyển từ ví nào sang ví nào giúp em." };
         }
-        const from = await resolveWallet(c, action.from || getS(c, "life_default_wallet") || "tiền mặt");
-        const to = await resolveWallet(c, action.to || getS(c, "life_default_wallet") || "tiền mặt");
+        const from = await resolveWallet(c, action.from || getS(c, "life_default_wallet") || "tiền mặt", {
+          create: Boolean(action.from?.trim()),
+        });
+        const to = await resolveWallet(c, action.to || getS(c, "life_default_wallet") || "tiền mặt", {
+          create: Boolean(action.to?.trim()),
+        });
         if (!action.to) {
           return { status: "need_info", fact: "Anh cho em biết chuyển vào ví nào (vd: ngân hàng, momo)." };
         }
@@ -794,7 +821,9 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         return {
           status: "ok",
           fact: `Đã chuyển ${fmtVnd(action.amount)} từ ${from.name} sang ${to.name}. `
-            + `${from.name}: ${fmtVnd(fb?.current_balance ?? 0)}; ${to.name}: ${fmtVnd(tb?.current_balance ?? 0)}.`,
+            + `${from.name}: ${fmtVnd(fb?.current_balance ?? 0)}; ${to.name}: ${fmtVnd(tb?.current_balance ?? 0)}.`
+            + freshWallet(from)
+            + (to.created && to.id !== from.id ? freshWallet(to) : ""),
         };
       }
 
@@ -807,7 +836,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         }
         // Cash source: explicit name, else default non-debt wallet (Tiền mặt).
         let from = action.from
-          ? await resolveWallet(c, action.from)
+          ? await resolveWallet(c, action.from, { create: true })
           : await resolveWallet(c, getS(c, "life_default_wallet") || "tiền mặt");
         if (from.is_debt) {
           return { status: "need_info", fact: `Ví "${from.name}" là ví nợ — anh chọn ví thường để trả (vd: tiền mặt) nhé.` };
@@ -837,21 +866,37 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         });
         const low = Number(getS(c, "life_low_balance_warning")) || 50000;
         const lines = wallets.filter((w) => w.id === from.id || w.id === to.id).map((w) => formatWalletLine(w, low)).join("; ");
-        return { status: "ok", fact: `Đã trả nợ ${fmtVnd(action.amount)} từ ${from.name} vào ${to.name}. ${lines}` };
+        return { status: "ok", fact: `Đã trả nợ ${fmtVnd(action.amount)} từ ${from.name} vào ${to.name}. ${lines}${freshWallet(from)}` };
       }
 
       case "wallet.reconcile": {
-        const w = await resolveWallet(c, action.wallet);
+        const w = await resolveWallet(c, action.wallet, { create: Boolean(action.wallet?.trim()) });
         const { diff, wallet } = await reconcileWallet(c, w.id, action.amount);
         return {
           status: "ok",
-          fact: `Đã đối soát ví ${wallet.name}: điều chỉnh ${fmtVnd(diff)}, số dư thực tế ${fmtVnd(wallet.current_balance)}.`,
+          fact: `Đã đối soát ví ${wallet.name}: điều chỉnh ${fmtVnd(diff)}, số dư thực tế ${fmtVnd(wallet.current_balance)}.${freshWallet(w)}`,
+        };
+      }
+
+      case "wallet.create": {
+        const name = tidyWalletName(action.name);
+        if (!name) return { status: "need_info", fact: "Anh cho em tên ví cần tạo." };
+        try {
+          const hit = await resolveWallet(c, name, { strict: true });
+          return { status: "ok", fact: `Ví ${hit.name} đã có sẵn. Số dư: ${fmtVnd(hit.current_balance)}.` };
+        } catch {
+          /* not found — create below */
+        }
+        const w = await createWallet(c, { name, is_debt: Boolean(action.is_debt), initial_balance: 0 });
+        return {
+          status: "ok",
+          fact: `Đã tạo ví ${w.name}${w.is_debt ? " (ví nợ)" : ""}. Số dư: ${fmtVnd(w.current_balance)}.`,
         };
       }
 
       case "wallet.delete": {
         if (!action.wallet) return { status: "need_info", fact: "Anh cho em biết ví nào cần xóa." };
-        const w = await resolveWallet(c, action.wallet);
+        const w = await resolveWallet(c, action.wallet, { strict: true });
         if (!action.confirmed) {
           await savePending(c, [{ type: "wallet.delete", wallet: w.name }], `Xóa ví ${w.name}`);
           return {
@@ -866,7 +911,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
 
       case "expense.create": {
         if (!(action.amount > 0)) return { status: "need_info", fact: "Anh cho em số tiền chi nhé." };
-        const w = await resolveWallet(c, action.wallet);
+        const w = await resolveWallet(c, action.wallet, { create: Boolean(action.wallet?.trim()) });
         const desc = (action.description || action.category || "Chi tiêu").trim();
         const explicit = action.category ? normalizeCategory(action.category) : "";
         const guessed = guessCategory(desc);
@@ -889,7 +934,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
           status: "ok",
           fact: `Đã ghi chi ${created?.code ?? ""}: ${desc} ${fmtVnd(action.amount)} từ ví ${w.name}`
             + (catName ? (isNew ? `. Đã tạo danh mục mới "${catName}"` : ` (${catName})`) : "")
-            + `. Số dư ${w.name}: ${fmtVnd(wb?.current_balance ?? 0)}.`,
+            + `. Số dư ${w.name}: ${fmtVnd(wb?.current_balance ?? 0)}.${freshWallet(w)}`,
         };
       }
 
@@ -912,7 +957,7 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
         const row = await findExpenseByRef(c, action.id, action.code);
         if (!row) return { status: "need_info", fact: "Em không tìm thấy khoản chi cần sửa." };
         let walletId = row.wallet_id;
-        if (action.wallet) walletId = (await resolveWallet(c, action.wallet)).id;
+        if (action.wallet) walletId = (await resolveWallet(c, action.wallet, { create: true })).id;
         const updated = await updateExpense(c, row.id, {
           amount: action.amount,
           description: action.description,
