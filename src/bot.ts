@@ -3,7 +3,7 @@ import { transcribe } from "./ai/audio";
 import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
-import { handleReceiptImage, isNoteCaption } from "./ai/receipt";
+import { handleReceiptFollowUp, handleReceiptImage, isNoteCaption } from "./ai/receipt";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
@@ -149,6 +149,21 @@ export async function handleUpdate(c: Ctx, upd: Update) {
         "system",
       );
       return;
+    }
+  }
+
+  // Reply / follow-up ("ghi tiền giúp anh với") saves the pending receipt or the quoted bank SMS.
+  if (text && !ingested?.mime.startsWith("image/")) {
+    const quoted = (m.reply_to_message?.text || m.reply_to_message?.caption || "").trim();
+    try {
+      const followed = await handleReceiptFollowUp(c, owner, text, quoted);
+      if (followed) {
+        await afterReply(c);
+        return;
+      }
+    } catch (e) {
+      console.error("receipt follow", e);
+      if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch(() => {});
     }
   }
 
