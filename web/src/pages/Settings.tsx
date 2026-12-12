@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon } from "../Icon";
 import { Avatar, Profiles, reloadProfiles, useProfiles } from "../profile";
 import { PersonaPane } from "./Persona";
+import { PetSettings } from "../RezePet";
 import { BotWizard, ItCheck, SetupState } from "./Setup";
 
 type Vals = Record<string, string | boolean>;
@@ -392,7 +393,7 @@ export function Settings({ st, initial, onSetup, onGo }: {
     <div>
       <div class="page-head"><h2>Cài đặt</h2></div>
       <div class="seg">{tabs.map(([k, l]) => <button class={pane === k ? "on" : ""} onClick={() => goPane(k)}>{l}</button>)}</div>
-      {pane === "persona" && <PersonaPane reloadKey={formKey} />}
+      {pane === "persona" && <><PetSettings /><PersonaPane reloadKey={formKey} /></>}
       {pane === "features" && <QuickSwitches reloadKey={formKey} />}
       {PANES[pane] && <Form key={`${pane}-${formKey}`} pane={pane} />}
       {pane === "voice" && <VoiceTrain />}

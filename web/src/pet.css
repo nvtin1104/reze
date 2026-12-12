@@ -1,0 +1,20 @@
+@media (any-pointer: fine) and (any-hover: hover) {
+html, body, #app { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath stroke='%23372956' stroke-width='1.5' fill='%23ffda69' d='M8 1h4v4h3v3h4v4h-4v3h-3v4H8v-4H5v-3H1V8h4V5h3Z'/%3E%3Cpath fill='white' d='M8 6h2v4H6V8h2Z'/%3E%3C/svg%3E") 10 10, auto; }
+:is(a, button, summary, .click, [role=button], label):not(:disabled):hover { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 20 20'%3E%3Cpath stroke='%23372956' stroke-width='1.5' fill='%23ffda69' d='M8 1h4v4h3v3h4v4h-4v3h-3v4H8v-4H5v-3H1V8h4V5h3Z'/%3E%3Cpath fill='white' d='M8 6h2v4H6V8h2Z'/%3E%3C/svg%3E") 12 12, auto; }
+}
+.reze-pet {
+  position: fixed; top: 0; left: 0; pointer-events: none;
+  z-index: 2147483647; filter: drop-shadow(0 2px 1px #251b4438);
+}
+.reze-pet canvas { display: block; width: 100%;  }
+.reze-pet span {
+  position: absolute; left: 12%; top: 32%; color: #61598b;
+  font: bold 15px monospace; text-shadow: 1px 1px white;
+  animation: pet-doze 2s infinite;
+}
+@keyframes pet-doze { to { transform: translateY(-12px); opacity: 0; } }
+.reze-pet i {
+  position: absolute; left: 42%; top: 12%; width: 14px; height: 12px;
+  background: linear-gradient(#ff9dbd 33%, #ff5187 33%);
+  clip-path: polygon(0 17%,14% 17%,14% 0,43% 0,43% 17%,57% 17%,57% 0,86% 0,86% 17%,100% 17%,100% 50%,86% 50%,86% 67%,71% 67%,71% 83%,57% 83%,57% 100%,43% 100%,43% 83%,29% 83%,29% 67%,14% 67%,14% 50%,0 50%);
+}
