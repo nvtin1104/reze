@@ -40,10 +40,11 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   render.current = () => {
     view.current?.frame(portrait);
     const t=elapsed.current;
-    const u=t/[1,1.1,1.9,1.9][action]%1;
+    const u=t/[1,1.1,1.9,1.9,4,7.6][action]%1;
     const blend=Math.min(1,u*7,(1-u)*7);
     const flight=Math.min(1,Math.max(0,(u-.34)/.36));
-    view.current?.draw(t,action===1?1:0,angle*Math.PI/180,action===3?blend:0,0,
+    const rest=action===4 ? .5*Math.min(1,u*4,(1-u)*4) : action===5 ? restPose(u) : 0;
+    view.current?.draw(t,action===1?1:0,angle*Math.PI/180,action===3?blend:0,rest,
       action===2?blend:0,0,u*2*Math.PI,u,action===3?Math.sin(flight*Math.PI)**2:0,true);
   };
   useEffect(()=>{
@@ -79,7 +80,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   return <div class="pet-preview">
     <div class="pet-camera">
       {[false,true].map((p,i)=><button type="button" aria-pressed={portrait===p}
-        onClick={()=>zoom(p)}>{i ? "Cận mặt" : "Toàn thân"}</button>)}
+        onClick={()=>{if(p && action>=4) setAction(0);zoom(p);}}>{i ? "Cận mặt" : "Toàn thân"}</button>)}
     </div>
     <div class={portrait ? "pet-stage close" : "pet-stage"} ref={host} aria-hidden="true"
       onPointerDown={e=>{
@@ -99,7 +100,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
         <output>{angle}°</output>
       </div>}
     <div class="pet-actions" role="group" aria-label="Xem chuyển động">
-      {["Dừng","Đi bộ","Vẫy tay","Nhảy"].map((text,i)=>
+      {["Dừng","Đi bộ","Vẫy tay","Nhảy","Ngồi","Nằm"].map((text,i)=>
         <button type="button" key={text} aria-pressed={action===i}
           onClick={()=>{setAction(i);if(i) zoom(false);}}>{text}</button>)}
     </div>
@@ -220,6 +221,12 @@ function choose(size: number, previous?: Ledge) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+// Pause on the seated pose before lowering onto one side and again on waking.
+function restPose(u:number) {
+  const seconds=Math.min(u,1-u)*7.6;
+  return .5*(Math.min(1,seconds/1.05)+Math.min(1,Math.max(0,seconds-1.62)/1.22));
+}
+
 function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnType<typeof import("./petModel").createPet>) {
   const canvas = document.createElement("canvas");
   const pet = create(canvas);
@@ -266,7 +273,7 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     const dt = now - last;
     if (layer.hidden && dt < 250) return;
     // Only slow the clock once the character is fully at rest.
-    if (phase === "sleep" && sleep === 1 && now-start < duration-1000 && dt < 48) return;
+    if (phase === "sleep" && sleep === 1 && now-start < duration-2850 && dt < 48) return;
     last = now;
     let pos = ledge && point(ledge, size);
     if (!pos || !ledge) {
@@ -278,7 +285,7 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     if (now - start >= duration) {
       if (phase === "walk") {
         if (++visits % 2) begin("wave", now, 2200);
-        else begin("sleep", now, 5600);
+        else begin("sleep", now, 7600);
       } else if (phase === "jump") walk(ledge, now);
       else {
         const next = choose(size, ledge);
@@ -320,14 +327,15 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
       } else walk(ledge, now);
     }
     yaw += (angle - yaw) * (1 - Math.exp(-dt / 110));
-    sleep = phase === "sleep" ? envelope : waking*(1-smooth((now-clicked)/740));
+    sleep = phase === "sleep" ? restPose(u) : Math.max(0,waking-(now-clicked)/1580);
+    const waveProgress=phase==="wave" ? Math.max(0,1-(duration-(now-start))/2200) : u;
     const click = Math.sin(Math.PI * Math.min(1,Math.max(0,now-clicked)/480))**2 * (1-sleep);
     try {
       pet.draw(now / 1000, phase === "walk" ? envelope : 0, yaw, jump, sleep,
-        phase === "wave" ? envelope*(1-sleep) : 0, click, gait,u,airborne);
+        phase === "wave" ? smooth(Math.min(waveProgress,1-waveProgress)*5) : 0, click, gait,waveProgress,airborne);
     } catch (error) { stop(); console.warn("Reze Pet", error); return; }
     layer.style.transform = `translate3d(${pos.x - 20 * scale}px,${pos.y - 36 * scale}px,0)`;
-    nap.hidden = sleep < .65;
+    nap.hidden = sleep < .95;
     layer.hidden = false;
   }
   function click(e: MouseEvent) {
@@ -335,7 +343,7 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
         !ledge?.element.contains(e.target)) return;
     clicked = performance.now();
     waking = sleep;
-    if (phase === "sleep") begin("wave", clicked, 2000);
+    if (phase === "sleep") begin("wave", clicked, 2200+1580*waking);
     if (!current.hearts) return;
     for (const i of [-1.5,-.5,.5,1.5]) {
       const heart = document.createElement("i");

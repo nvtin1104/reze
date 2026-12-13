@@ -61,7 +61,7 @@ html, body, #app { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
 .pet-rotate input[type=range] { margin:0; flex:1; min-width:0; }
 .pet-rotate button { padding:0; width:28px; height:28px; font-size:18px; border-radius:50%; background:#ffffffb5; }
 .pet-rotate output { min-width:34px; text-align:right; }
-.pet-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; margin:0 10px 12px; }
+.pet-actions { display:grid; grid-template-columns:repeat(3,1fr); gap:3px; margin:0 10px 12px; }
 .pet-actions button { font-size:11px; padding:6px 1px; background:#ffffffaa; }
 @container (max-width:640px) {
   .pet-wardrobe { grid-template-columns:100%; gap:16px; }
