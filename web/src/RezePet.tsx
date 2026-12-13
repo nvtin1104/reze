@@ -1,34 +1,164 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./pet.css";
+import type { Model, Outfit } from "./petModel";
+
+const outfits: Record<Outfit,string> = {
+  classic: "Sơ mi trắng",
+  street: "Dạo phố · Ba lô",
+  sport: "Thể thao",
+  cafe: "Cà phê · Quần short",
+  shift: "Cà phê · Quần jeans",
+};
 
 const key = "reze.pet";
+const sizes = [48, 64, 80, 104, 128, 160, 192];
 function read() {
   let p;
   try { p = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
   return { enabled: p?.enabled !== false, hearts: p?.hearts !== false,
-    size: [48, 64, 80].includes(p?.size) ? Number(p.size) : 64 };
+    model: (p?.model === "anime" ? "anime" : "natural") as Model,
+    outfit: (Object.hasOwn(outfits,p?.outfit) ? p.outfit : "classic") as Outfit,
+    size: sizes.includes(p?.size) ? Number(p.size) : 104 };
 }
 type Preferences = ReturnType<typeof read>;
 let current = read();
 
+const ids = Object.keys(outfits) as Outfit[];
+const captions = ["Sơ mi", "Dạo phố", "Thể thao", "Tạp dề", "Ca tối"];
+let cachedImages: Partial<Record<Outfit,string>> | undefined;
+
+function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
+  const host = useRef<HTMLDivElement>(null);
+  const [angle, rotate] = useState(-12);
+  const [portrait, zoom] = useState(false);
+  const [action, setAction] = useState(0);
+  const elapsed = useRef(0);
+  const [failed, fail] = useState(false);
+  const drag = useRef({x:0,angle:0});
+  const view = useRef<ReturnType<typeof import("./petModel").createPet> | null>(null);
+  const render = useRef(()=>{});
+  render.current = () => {
+    view.current?.frame(portrait);
+    const t=elapsed.current;
+    const u=t/[1,1.1,1.9,1.9][action]%1;
+    const blend=Math.min(1,u*7,(1-u)*7);
+    const flight=Math.min(1,Math.max(0,(u-.34)/.36));
+    view.current?.draw(t,action===1?1:0,angle*Math.PI/180,action===3?blend:0,0,
+      action===2?blend:0,0,u*2*Math.PI,u,action===3?Math.sin(flight*Math.PI)**2:0,true);
+  };
+  useEffect(()=>{
+    let frame=0;
+    const start=performance.now();
+    function tick(now:number){
+      elapsed.current=(now-start)/1000;
+      render.current();
+      if(action) frame=requestAnimationFrame(tick);
+    }
+    tick(start);
+    return ()=>cancelAnimationFrame(frame);
+  },[action]);
+  useEffect(()=>render.current(),[angle,portrait]);
+  useEffect(() => {
+    let closed=false;
+    const canvas=document.createElement("canvas");
+    fail(false);
+    import("./petModel").then(async ({createPet,loadPet})=>{
+      const asset=await loadPet(outfit);
+      if(closed || !host.current) return;
+      view.current=createPet(canvas,model,asset);
+      host.current.replaceChildren(canvas);
+      render.current();
+    }).catch(()=>{if(!closed) fail(true);});
+    return ()=>{
+      closed=true;
+      view.current?.dispose();
+      view.current=null;
+      canvas.remove();
+    };
+  },[model,outfit]);
+  return <div class="pet-preview">
+    <div class="pet-camera">
+      {[false,true].map((p,i)=><button type="button" aria-pressed={portrait===p}
+        onClick={()=>zoom(p)}>{i ? "Cận mặt" : "Toàn thân"}</button>)}
+    </div>
+    <div class={portrait ? "pet-stage close" : "pet-stage"} ref={host} aria-hidden="true"
+      onPointerDown={e=>{
+        drag.current={x:e.clientX,angle};
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e=>{
+        if(!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const a=Math.round(drag.current.angle+(e.clientX-drag.current.x)*1.4);
+        rotate(((a+180)%360+360)%360-180);
+      }}/>
+    {failed ? <small>Không thể xem trước 3D trên thiết bị này.</small> :
+      <div class="pet-rotate">
+        <button type="button" title="Quay về chính diện" aria-label="Quay về chính diện" onClick={()=>rotate(0)}>↺</button>
+        <input type="range" aria-label="Xoay mẫu" min="-180" max="180" value={angle}
+          onInput={e=>rotate(+e.currentTarget.value)}/>
+        <output>{angle}°</output>
+      </div>}
+    <div class="pet-actions" role="group" aria-label="Xem chuyển động">
+      {["Dừng","Đi bộ","Vẫy tay","Nhảy"].map((text,i)=>
+        <button type="button" key={text} aria-pressed={action===i}
+          onClick={()=>{setAction(i);if(i) zoom(false);}}>{text}</button>)}
+    </div>
+  </div>;
+}
+
 export function PetSettings() {
-  const [prefs, set] = useState(current);
+  const [prefs,set]=useState(current);
+  const [images,setImages]=useState(cachedImages);
+  useEffect(()=>{
+    if(cachedImages) return;
+    const id=window.setTimeout(()=>{
+      import("./petModel").then(async ({outfitImages})=>{
+        cachedImages ??= await outfitImages(ids);
+        setImages(cachedImages);
+      }).catch(()=>{}); // Text labels remain usable without WebGL.
+    },150);
+    return ()=>clearTimeout(id);
+  },[]);
   function save(change: Partial<Preferences>) {
     current = { ...current, ...change };
     set(current);
     try { localStorage.setItem(key, JSON.stringify(current)); } catch {}
     window.dispatchEvent(new Event(key));
   }
-  return <section class="card">
-    <h3>Reze Pet</h3>
-    <label class="toggle"><input type="checkbox" checked={prefs.enabled}
-      onChange={() => save({ enabled: !prefs.enabled })}/>Reze tự đi chơi trên giao diện</label>
-    <div><label>Kích thước <select value={prefs.size} onChange={e => save({ size: +e.currentTarget.value })}>
-      {[48,64,80].map(n => <option value={n} key={n}>{n}px</option>)}
-    </select></label></div>
-    <label class="toggle"><input type="checkbox" checked={prefs.hearts}
-      onChange={() => save({ hearts: !prefs.hearts })}/>Thả tim khi nhấp chuột</label>
-    <p class="muted">Áp dụng trên trình duyệt này khi dùng chuột và bật hiệu ứng chuyển động.</p>
+  return <section class="card pet-studio">
+    <div class="pet-title"><h3>Tủ đồ Reze</h3>
+      <label>Hiện pet<input type="checkbox" role="switch" checked={prefs.enabled}
+        onChange={()=>save({enabled:!prefs.enabled})}/></label>
+    </div>
+    <div class="pet-wardrobe">
+      <Preview model={prefs.model} outfit={prefs.outfit}/>
+      <div class="pet-choices">
+        <div><strong>Kiểu nhân vật</strong>
+          <div class="pet-models">
+            {(["anime","natural"] as const).map(id=><button type="button" key={id}
+              aria-pressed={prefs.model===id} onClick={()=>save({model:id})}>
+              {id==="anime" ? "Anime 3D" : "Tỷ lệ gốc · GLB"}
+            </button>)}
+          </div>
+        </div>
+        <div><div class="pet-line"><strong>Trang phục</strong><span>{outfits[prefs.outfit]}</span></div>
+          <div class="pet-outfits">
+            {ids.map((id,i)=><button type="button" key={id} title={outfits[id]} aria-label={outfits[id]}
+              aria-pressed={prefs.outfit===id} onClick={()=>save({outfit:id})}>
+              <div>{images?.[id] && <img src={images[id]} alt=""/>}</div>
+              {captions[i]}
+            </button>)}
+          </div>
+        </div>
+        <label><div class="pet-line"><strong>Kích thước trên trang</strong><span>{prefs.size} px</span></div>
+          <input type="range" aria-label="Kích thước" aria-valuetext={prefs.size+" px"} min="0" max={sizes.length-1}
+            value={sizes.indexOf(prefs.size)} onChange={e=>save({size:sizes[+e.currentTarget.value]})}/>
+        </label>
+        <label class="pet-line">Thả tim khi nhấp chuột<input type="checkbox" role="switch"
+          checked={prefs.hearts} onChange={()=>save({hearts:!prefs.hearts})}/></label>
+      </div>
+    </div>
+    <small>Kéo để xoay Reze. Lựa chọn được lưu trên trình duyệt này.</small>
   </section>;
 }
 
@@ -44,8 +174,9 @@ export function RezePet() {
       stop = undefined;
       if (!current.enabled || !media.matches) return;
       try {
-        const { createPet } = await import("./petModel");
-        if (version === id && layer.current) stop = roam(layer.current, createPet);
+        const { createPet, loadPet } = await import("./petModel");
+        const asset=await loadPet(current.outfit);
+        if (version === id && layer.current) stop = roam(layer.current, canvas=>createPet(canvas,current.model,asset));
       } catch (error) { console.warn("Reze Pet", error); }
     }
     media.addEventListener("change", refresh);
@@ -79,7 +210,7 @@ function point(ledge: Ledge, size: number) {
 function choose(size: number, previous?: Ledge) {
   const choices: Ledge[] = [];
   for (const element of document.querySelectorAll(surfaces)) {
-    if (element === previous?.element) continue;
+    if (element.closest(".pet-studio") || element === previous?.element) continue;
     const ledge = { element, fraction: .68 + Math.random() * .24 };
     if (point(ledge, size)) choices.push(ledge);
     if (choices.length === 24) break;
@@ -89,7 +220,7 @@ function choose(size: number, previous?: Ledge) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-function roam(layer: HTMLDivElement, create: typeof import("./petModel").createPet) {
+function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnType<typeof import("./petModel").createPet>) {
   const canvas = document.createElement("canvas");
   const pet = create(canvas);
   const nap = document.createElement("span");
@@ -105,6 +236,11 @@ function roam(layer: HTMLDivElement, create: typeof import("./petModel").createP
   let origin: Ledge | undefined;
   let phase: "walk" | "wave" | "sleep" | "jump" = "walk";
   let start = 0, duration = 0, from = 0, to = 0, visits = 0;
+  let waking = 0, sleep = 0;
+  const smooth = (x:number) => {
+    const t=Math.min(1,Math.max(0,x));
+    return t*t*(3-2*t);
+  };
   function begin(next: typeof phase, now: number, ms: number) {
     phase = next;
     layer.dataset.action = next;
@@ -128,7 +264,9 @@ function roam(layer: HTMLDivElement, create: typeof import("./petModel").createP
   function tick(now: number) {
     frame = requestAnimationFrame(tick);
     const dt = now - last;
-    if (dt < (layer.hidden ? 250 : phase === "sleep" ? 50 : 16)) return;
+    if (layer.hidden && dt < 250) return;
+    // Only slow the clock once the character is fully at rest.
+    if (phase === "sleep" && sleep === 1 && now-start < duration-1000 && dt < 48) return;
     last = now;
     let pos = ledge && point(ledge, size);
     if (!pos || !ledge) {
@@ -148,36 +286,45 @@ function roam(layer: HTMLDivElement, create: typeof import("./petModel").createP
         if (landing) {
           origin = ledge;
           ledge = next;
-          begin("jump", now, Math.min(1400, 600 + Math.abs(landing.x - pos.x)));
+          begin("jump", now, Math.min(1900, 1330 + .5*Math.hypot(landing.x-pos.x,landing.y-pos.y)));
           pos = landing;
         } else walk(ledge, now);
       }
     }
-    const u = (now - start) / duration;
-    const ease = u * u * (3 - 2 * u);
-    const envelope = Math.min(1, u * 6, (1 - u) * 6);
-    let angle = -.22, jump = 0;
+    const u = Math.max(0,(now - start) / duration);
+    const ease = smooth(u);
+    const envelope = smooth(Math.min(u,1-u)*5);
+    let angle = -.22, jump = 0, gait = 0, airborne=0;
     if (phase === "walk") {
       ledge.fraction = from + (to - from) * ease;
-      angle = Math.sign(to - from) * 1.05;
+      // Match steps to distance travelled along the ledge, even during acceleration.
+      const bounds = ledge.element.getBoundingClientRect();
+      const span = Math.min(innerWidth, bounds.right) - Math.max(0, bounds.left) - size * 1.3;
+      gait = Math.abs(ledge.fraction - from) * span * Math.PI / (12 * scale);
+      angle = Math.sign(to - from) * .81 * envelope - .22 * (1-envelope);
       const target = point(ledge, size);
       if (!target) { ledge = undefined; layer.hidden = true; return; }
       pos = target;
     } else if (phase === "jump" && origin) {
       const a = point(origin, size);
       if (a) {
-        angle = Math.sign(pos.x - a.x) * .95;
-        jump = Math.sin(Math.PI * u);
-        pos.x = a.x + (pos.x - a.x) * ease;
-        pos.y = Math.max(size + 5, a.y + (pos.y - a.y) * ease - jump * size * 1.25);
+        // CMU 83_42: crouch, takeoff, flight, landing, recovery.
+        jump = envelope;
+        const flight=Math.min(1,Math.max(0,(u-.34)/.36));
+        airborne = Math.sin(Math.PI*flight)**2;
+        angle = -.22 + (Math.sign(pos.x-a.x)*.95+.22)*jump;
+        pos.x = a.x + (pos.x - a.x) * smooth(flight);
+        const baseline=a.y + (pos.y - a.y) * smooth(flight);
+        const room=Math.max(0,baseline-size-5);
+        pos.y = baseline - airborne * Math.min(size*.92,room*.85);
       } else walk(ledge, now);
     }
     yaw += (angle - yaw) * (1 - Math.exp(-dt / 110));
-    const sleep = phase === "sleep" ? envelope : 0;
-    const click = Math.sin(Math.PI * Math.min(1, Math.max(0, now - clicked) / 420));
+    sleep = phase === "sleep" ? envelope : waking*(1-smooth((now-clicked)/740));
+    const click = Math.sin(Math.PI * Math.min(1,Math.max(0,now-clicked)/480))**2 * (1-sleep);
     try {
       pet.draw(now / 1000, phase === "walk" ? envelope : 0, yaw, jump, sleep,
-        phase === "wave" ? envelope : 0, click);
+        phase === "wave" ? envelope*(1-sleep) : 0, click, gait,u,airborne);
     } catch (error) { stop(); console.warn("Reze Pet", error); return; }
     layer.style.transform = `translate3d(${pos.x - 20 * scale}px,${pos.y - 36 * scale}px,0)`;
     nap.hidden = sleep < .65;
@@ -187,6 +334,7 @@ function roam(layer: HTMLDivElement, create: typeof import("./petModel").createP
     if (layer.hidden || e.button !== 0 || !e.detail || !(e.target instanceof Node) ||
         !ledge?.element.contains(e.target)) return;
     clicked = performance.now();
+    waking = sleep;
     if (phase === "sleep") begin("wave", clicked, 2000);
     if (!current.hearts) return;
     for (const i of [-1.5,-.5,.5,1.5]) {

@@ -1,111 +1,218 @@
 import * as T from "three";
+import { styleAvatar } from "./rezeShader";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 
-export function createPet(canvas: HTMLCanvasElement) {
-  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.setSize(224, 224, false);
+export type Model = "anime" | "natural";
+export type Outfit = "classic" | "street" | "sport" | "cafe" | "shift";
+
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const assets = new Map<Outfit, Promise<T.Group>>();
+const unit = .054;
+
+export function loadPet(outfit: Outfit) {
+  let pending = assets.get(outfit);
+  if (!pending) {
+    pending = loader.loadAsync(`/models/reze-${outfit}.glb`).then(({scene,animations})=>{
+      if (!scene.getObjectByName("Head")) throw new Error("Missing Reze skeleton");
+      scene.animations=animations;
+      return scene;
+    }).catch(error=>{assets.delete(outfit);throw error;});
+    assets.set(outfit,pending);
+  }
+  return pending;
+}
+
+export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group, shared?: T.WebGLRenderer) {
+  const natural = model === "natural";
+  const avatar = clone(asset);
+  const releaseStyle=styleAvatar(avatar);
+  const joint = (name:string) => {
+    const node=avatar.getObjectByName(name);
+    if(!node) throw new Error("Missing joint: "+name);
+    return node;
+  };
+  const body=joint("Hips"), chest=joint("Chest"), head=joint("Head");
+  const fringe=joint("Fringe"), bun=joint("Bun"), mouth=joint("Mouth");
+  const eyes=[joint("EyeR"),joint("EyeL")];
+  // Keep a curved lash visible when the eye bone flattens during a blink.
+  const lashMaterial=new T.MeshBasicMaterial({color:0x332132});
+  const lashes=eyes.map((eye,i)=>{
+    const side=i===0?-1:1;
+    const path=new T.CatmullRomCurve3([-.68,-.35,0,.34,.71].map(x=>
+      new T.Vector3(side*x*unit,(.14*x*x-.046)*unit,(.226-.22*x*x)*unit)));
+    const lash=new T.Mesh(new T.TubeGeometry(path,20,.034*unit,6),lashMaterial);
+    lash.position.copy(eye.position);
+    lash.quaternion.copy(eye.quaternion);
+    head.add(lash);
+    return lash;
+  });
+  // Sample imported quaternion tracks at the ledge solver's clock, independently
+  // for every instance (wardrobe, thumbnails and live pet).
+  const motion = new Map(asset.animations.filter(clip=>clip.name!=="Idle").map(clip=>[
+    clip.name, clip.tracks.filter(track=>track.name.endsWith(".quaternion")).map(track=>({
+      bone:joint(track.name.split(".")[0]),
+      sample:new T.QuaternionLinearInterpolant(track.times,track.values,4),
+      duration:clip.duration
+    }))
+  ]));
+  const trajectory=asset.animations.find(c=>c.name==="Jump")?.tracks.find(track=>track.name==="Hips.position");
+  const jumpHeight=trajectory && new T.LinearInterpolant(trajectory.times,trajectory.values,3);
+  const targetRotation=new T.Quaternion();
+  function animate(name:string,u:number,weight:number){
+    if(weight<=0) return;
+    for(const {bone,sample,duration} of motion.get(name)??[]){
+      targetRotation.fromArray(sample.evaluate(duration*u)).normalize();
+      bone.quaternion.slerp(targetRotation,weight*(bone.name.startsWith("Hand") ? .5 : 1));
+    }
+  }
+  const limbs=[-1,1].map(s=>{
+    const side=s>0?"L":"R";
+    return {s,arm:joint("UpperArm"+side),elbow:joint("Forearm"+side),hand:joint("Hand"+side),
+      leg:joint("Thigh"+side),knee:joint("Shin"+side),foot:joint("Foot"+side)};
+  });
+  if(!natural){
+    head.scale.multiplyScalar(1.23);
+    head.position.y+=.47*unit;
+  }
+  const cloth=avatar.getObjectByName("Apron") as T.Mesh | undefined;
+  const base=cloth?.geometry.attributes.position;
+  if(cloth) cloth.geometry=cloth.geometry.clone();
+
+  // Mesh compression may reorder vertices. Recover the drape from rest coordinates.
+  function drape(){
+    if(!cloth || !base) return;
+    const pos=cloth.geometry.attributes.position;
+    const [left,right]=limbs;
+    function forward(l:typeof left,length:number){
+      const thigh=l.leg.rotation.x, shin=thigh+l.knee.rotation.x;
+      const kneeY=7.78*Math.cos(thigh);
+      return -Math.min(length,kneeY)*Math.tan(thigh)-Math.max(0,length-kneeY)*Math.tan(shin);
+    }
+    const bend=Math.max(0,-left.leg.rotation.x,-right.leg.rotation.x);
+    for(let i=0;i<pos.count;i++){
+      const x=base.getX(i)/unit,y=base.getY(i)/unit,length=Math.max(0,-y);
+      const a=forward(left,length),b=forward(right,length);
+      const mix=T.MathUtils.clamp(.5+x/3,0,1);
+      const clearance=1.24*bend*Math.exp(-length*.23)*T.MathUtils.clamp(1-y/2.6,0,1);
+      const leading=Math.max(0,a,b)+clearance;
+      const lift=leading*.84+Math.max(0,a*(1-mix)+b*mix)*.16;
+      pos.setXYZ(i,x*unit,(y+.011*length*leading)*unit,base.getZ(i)+lift*unit);
+    }
+    pos.needsUpdate=true;
+    cloth.geometry.computeVertexNormals();
+  }
+  const renderer = shared ?? new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setSize(352, 352, false);
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-20, 20, 20, -20, 1, 120);
   camera.position.set(0, 16, 72);
-  const key = new T.DirectionalLight(0xffeee2, 2.3);
+  const key = new T.DirectionalLight(0xffeee2, 2.09);
   key.position.set(-4, 7, 5);
   const rim = new T.DirectionalLight(0xccbbff, 2.6);
   rim.position.set(3, 4, -4);
-  scene.add(key, rim, new T.HemisphereLight(0xfffaff, 0xe0caff, 1.85));
+  const fill = new T.DirectionalLight(0xfff5ea,.72);
+  fill.position.set(3,1,6);
+  scene.add(key, rim, fill, new T.HemisphereLight(0xfffaff, 0xe0caff, 1.58));
 
-  const round = new T.IcosahedronGeometry(1, 1);
-  const facet = new T.IcosahedronGeometry(1, 0);
-  const taper = new T.CylinderGeometry(.68, 1, 2, 8);
-  const lock = new T.ConeGeometry(1, 2, 6).rotateZ(Math.PI);
-  const paints = new Map<number, T.MeshStandardMaterial>();
-  function joint(parent: T.Object3D, x: number, y: number, z = 0) {
-    const g = new T.Group();
-    g.position.set(x, y, z);
-    parent.add(g);
-    return g;
-  }
-  function part(parent: T.Object3D, color: number, x: number, y: number, z: number,
-                w: number, h: number, d: number, shape: T.BufferGeometry = round) {
-    if (!paints.has(color)) paints.set(color, new T.MeshStandardMaterial({color, flatShading: true}));
-    const mesh = new T.Mesh(shape, paints.get(color));
-    mesh.position.set(x, y, z);
-    mesh.scale.set(w, h, d);
-    parent.add(mesh);
-    return mesh;
-  }
-  const skin = 0xffd0b6, hair = 0x39315f, dark = 0x241e40, shine = 0x514679;
-  const ink = 0x231d34, white = 0xfffaff;
-  const body = joint(scene, 0, 8);
-  const head = joint(body, 0, 14);
-  part(body, white, 0, 4.6, 0, 3.4, 3.2, 2.35, taper);
-  part(body, ink, 0, 1, 0, 3.7, 1.6, 2.5, taper);
-  part(body, 0x9786aa, 0, 2.25, 2, .6, .4, .3, facet);
-  part(body, ink, 0, 7.4, 0, 2.1, .48, 1.95, taper);
-  part(body, white, 0, 7.4, 1.85, .32, .36, .25);
-  const limbs = [-1, 1].map(s => {
-    part(body, ink, s, 6.2, 1.9, 1.45, .75, .45, facet).rotation.z = s * .32;
-    part(body, ink, s * .6, 4.7, 2.2, .42, 1.55, .28, taper).rotation.z = s * .23;
-    const arm = joint(body, s * 2.85, 6.4);
-    part(arm, skin, 0, -2.5, 0, .91, 3.45, 1);
-    part(arm, skin, 0, -5.5, 0, .89, 1.18, .88);
-    const leg = joint(body, s * 1.65, 0);
-    part(leg, ink, 0, -.5, 0, 1.92, 1.1, 2.4, taper);
-    part(leg, skin, 0, -2, 0, 1.28, 1.5, 1.35);
-    part(leg, 0x322943, 0, -4.85, 0, 1.13, 2.15, 1.15, taper).rotation.z = Math.PI;
-    part(leg, 0x382237, 0, -7, .67, 1.38, 1.05, 2.15);
-    return { s, arm, leg };
-  });
-
-  part(head, skin, 0, -.65, .65, 7.3, 7, 6.6);
-  part(head, dark, 0, .65, -1.45, 8.3, 8.15, 7.3);
-  part(head, hair, 0, 4.3, -.35, 8.35, 5.2, 7.6);
-  const bun = joint(head, 1, -3.8, -7);
-  part(bun, hair, 0, 0, 0, 4.4, 3.8, 3.6);
-  part(bun, shine, 0, -.6, 0, 4.55, 1.85, 3.72, facet).rotation.z = .45;
-  const eyes = [-1, 1].map(s => {
-    part(head, skin, s * 6.8, -1.6, 1, 1.2, 1.65, 1);
-    part(head, hair, s * 6.75, .3, 1.7, 1.95, 6.45, 3.1);
-    part(head, hair, s * 6.15, -.85, 4, 1.65, 6.45, 2.2, lock).rotation.z = -s * .12;
-    part(head, 0xff8799, s * 3.9, -3.1, 5.46, 1.17, .48, .34).rotation.y = s * .59;
-    const eye = joint(head, s * 2.86, -1.45, 6.58);
-    eye.rotation.y = s * .4;
-    part(eye, ink, 0, 0, 0, 1.35, 1.84, .48);
-    part(eye, ink, s * .25, 1.18, .12, 1.55, .42, .39).rotation.z = s * .14;
-    part(eye, 0x108060, 0, -.18, .31, 1.05, 1.37, .36);
-    part(eye, 0x6ff8b4, 0, -.92, .54, .83, .56, .2);
-    part(eye, white, -.32, .48, .65, .42, .48, .18);
-    return eye;
-  });
-  part(head, hair, -4.2, 3.65, 4.4, 2.95, 4.3, 2.6, lock).rotation.z = -.6;
-  part(head, hair, 2.55, 1.75, 6.48, 3.05, 6.95, 1.85, lock).rotation.z = .55;
-  part(head, shine, 3.9, 2.78, 5.9, 1.65, 5.8, 1.65, lock).rotation.z = .5;
-  const mouth = part(head, 0x973d58, 0, -4.16, 6.29, .78, .24, .27);
-
+  const stage=new T.Group();
+  stage.scale.setScalar(1/unit);
+  stage.add(avatar);
+  scene.add(stage);
+  const sole=new T.Vector3();
+  avatar.traverse(node=>{if(node instanceof T.SkinnedMesh) node.frustumCulled=false;});
   return {
-    draw(t: number, walk: number, yaw: number, jump: number, rest: number, wave: number, click: number) {
-      const stride = Math.sin(t * 12) * walk;
-      const breath = Math.sin(t * 3);
-      // Pivot at the hips, lowering the head onto the ledge as she rolls onto her side.
-      body.position.y = 8 + Math.abs(stride) * .62 + breath * .13 + click * 2 - rest * 1.6;
-      body.position.x = rest * 6;
-      body.rotation.set(walk * .12, yaw * (1 - rest), rest * 1.44, "ZXY");
-      head.rotation.set(rest * .16 - click * .14, -.22 * yaw, wave * .17 + breath * .035 - rest * .19);
-      bun.rotation.z = stride * .35;
-      for (const {s, arm, leg} of limbs) {
-        leg.rotation.x = s * stride * .77 - jump * (s === 1 ? .96 : -.5) - rest * (s === 1 ? .35 : .7);
-        leg.rotation.z = -rest * .23;
-        arm.rotation.x = -s * stride * .75 - rest * 1.2;
-        arm.rotation.z = s * (.2 + click + jump * .75 + (s === 1 ? wave * (2.25 + .32 * Math.sin(t * 17)) : 0));
+    draw(t:number, walk:number, yaw:number, jump:number, rest:number, wave:number, click:number, phase=t*9, progress=t%1, airborne=jump, preview=false) {
+      const stride = Math.sin(phase)*walk;
+      const breath = Math.sin(t*2.8);
+      const crouch = Math.sin(Math.PI*rest)**2;
+      const roll = T.MathUtils.smoothstep(rest,.23,1);
+      body.position.y = (16 + click*1.45 - rest*13.18)*unit;
+      if(preview && jump && jumpHeight && trajectory){
+        const y=jumpHeight.evaluate(progress*trajectory.times[trajectory.times.length-1])[1];
+        body.position.y+=Math.max(0,y-16*unit)*airborne;
       }
-      eyes.forEach((eye, i) => {
-        eye.scale.y = rest > .6 || (i === 0 && click > .25) || t % 4 > 3.84 ? .1 : 1;
+      body.position.x = .14*walk*Math.cos(phase)*unit;
+      chest.rotation.set(.012*breath+.34*crouch,-.106*stride,.014*breath-.066*wave+.19*crouch);
+      body.rotation.set(.045*walk, yaw*(1-rest)+.052*stride-.68*crouch, roll*1.55+.025*walk*Math.cos(phase), "ZXY");
+      head.rotation.set(.08*rest-.12*click-.075*walk,-yaw*(.36*walk+.31*jump+.18*wave),.16*wave+.028*breath-.09*rest);
+      bun.rotation.z=.18*stride;
+      for (const {s,arm,elbow,hand,leg,knee,foot} of limbs) {
+        leg.rotation.set(-rest*(s===1?.58:.86)-.78*crouch,0,-.13*rest);
+        knee.rotation.set(rest*.98+1.56*crouch,0,0);
+        foot.rotation.set(-.62*crouch,0,0);
+        hand.rotation.set(0,s*.34,s*.063);
+        arm.rotation.set(-(s===1?1.85:1.2)*roll-.38*crouch,0,s*(.17+.52*click));
+        elbow.rotation.set(-.17-1.42*rest,0,-s*.48*rest);
+      }
+      animate("Walk",phase/(2*Math.PI)%1,walk);
+      animate("Wave",progress,wave);
+      animate("Jump",progress,jump);
+      // Align the lowest shoe with the ledge instead of guessing the hip bob.
+      if (walk > 0 || rest > 0 || jump > 0) {
+        let floor=Infinity;
+        for(const {foot} of limbs){
+          foot.updateWorldMatrix(true,false);
+          for(const z of [-.76,1.99]){
+            sole.set(0,-1.08*unit,z*unit).applyMatrix4(foot.matrixWorld);
+            floor=Math.min(floor,sole.y);
+          }
+        }
+        const target=click*1.45;
+        const standing=1-T.MathUtils.smoothstep(rest,.68,1);
+        body.position.y+=(target-floor)*unit*standing*(1-airborne);
+      }
+      const blink=1-T.MathUtils.smoothstep(Math.abs(t%4-3.86),0,.135);
+      eyes.forEach((eye,i)=>{
+        const closed=Math.max(rest,i===0?click:0,blink);
+        const lid=T.MathUtils.smoothstep(closed,.68,.96);
+        eye.scale.y=Math.max(.002,(natural ? .88 : 1.12)*(1-closed));
+        eye.position.z=lashes[i].position.z-.43*unit*lid;
+        lashes[i].visible=lid>0;
+        lashes[i].scale.y=lid;
       });
-      mouth.scale.y = .24 + click * .7 + wave * .24;
-      renderer.render(scene, camera);
+      mouth.scale.y=1+.34*click+.19*wave;
+      fringe.rotation.z=.022*stride+.006*breath-.034*rest;
+      drape();
+      renderer.render(scene,camera);
+    },
+    frame(portrait: boolean) {
+      camera.zoom = portrait ? 3.42 : 1;
+      camera.position.y = portrait ? 26.4 : 16;
+      camera.updateProjectionMatrix();
     },
     dispose() {
-      [round, facet, taper, lock].forEach(g => g.dispose());
-      paints.forEach(m => m.dispose());
+      cloth?.geometry.dispose();
+      releaseStyle();
+      lashMaterial.dispose();
+      lashes.forEach(lash=>lash.geometry.dispose());
+      const skeletons=new Set<T.Skeleton>();
+      avatar.traverse(node=>{if(node instanceof T.SkinnedMesh) skeletons.add(node.skeleton);});
+      skeletons.forEach(s=>s.dispose());
+      if (shared) return;
       renderer.dispose();
+      renderer.forceContextLoss();
     },
   };
+}
+
+// Reuse one context to render all five wardrobe thumbnails.
+export async function outfitImages(ids: Outfit[]) {
+  const models = await Promise.all(ids.map(loadPet));
+  const renderer = new T.WebGLRenderer({ alpha:true, antialias:true });
+  const images: Partial<Record<Outfit,string>> = {};
+  try {
+    for(const id of ids) {
+      const pet = createPet(renderer.domElement,"natural",models[ids.indexOf(id)],renderer);
+      try {
+        pet.draw(.45,0,id === "street" ? -.62 : -.16,0,0,0,0);
+        images[id] = renderer.domElement.toDataURL();
+      } finally { pet.dispose(); }
+    }
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+  return images;
 }

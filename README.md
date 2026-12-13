@@ -4,6 +4,23 @@ Private Telegram bot + Workers AI + D1 + R2. The web UI (Vite + Preact, `web/`) 
 same Worker as static assets; the Worker also serves the JSON API, the Telegram webhook and a per-minute cron
 (todo reminders).
 
+## Reze pet motion
+
+The five GLBs in `web/public/models` include a custom Idle clip and three retargeted captures.
+The data used in this project was obtained from [the CMU Graphics Lab Motion Capture Database](https://mocap.cs.cmu.edu/).
+The database was created with funding from NSF EIA-0196217. See [usage terms](https://mocap.cs.cmu.edu/faqs.php).
+
+| Clip | CMU trial | Source frames (zero-based, inclusive) |
+| --- | --- | --- |
+| Walk | 07_01 | 63–195 |
+| Wave | 141_16 | 0–228 |
+| Jump | 83_42 | 228–456 |
+
+Run `node scripts/retarget.mjs` to regenerate the 40 Hz quaternion data from CMU, or pass a directory with the original ASF and AMC files.
+Run `node scripts/reze-model.mts` with Node 22.24+ to rebuild the models from the checked-in data.
+Set `GLTFPACK` to the path to gltfpack 1.3's cli.js to compress the web assets.
+The viewer adds cel shading, garment deformation, ledge placement, gaze and procedural sleep poses.
+
 ## Layout
 `web/` Vite+Preact UI · `src/` Worker (`index.ts` routing, `bot.ts` updates, `commands.ts` /note /todo /checknote /checktodo,
 `reminders.ts` cron, `ai/` per-task models, `api/` HTTP API) · `schema.sql` idempotent D1 schema.
