@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./pet.css";
-import type { Model, Outfit } from "./petModel";
+import type { Outfit } from "./petModel";
 
 const outfits: Record<Outfit,string> = {
   classic: "Sơ mi trắng",
@@ -16,7 +16,6 @@ function read() {
   let p;
   try { p = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
   return { enabled: p?.enabled !== false, hearts: p?.hearts !== false,
-    model: (p?.model === "anime" ? "anime" : "natural") as Model,
     outfit: (Object.hasOwn(outfits,p?.outfit) ? p.outfit : "classic") as Outfit,
     size: sizes.includes(p?.size) ? Number(p.size) : 104 };
 }
@@ -30,7 +29,7 @@ const petMedia = "(any-pointer: fine) and (any-hover: hover) and (prefers-reduce
 // Timing shared by the ledge loop and the wardrobe preview.
 const WAVE_MS = 2200, SIT_MS = 900, IDLE_SIT_MS = 9000, SWING_S = 6;
 
-function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
+function Preview({ outfit }: Pick<Preferences,"outfit">) {
   const host = useRef<HTMLDivElement>(null);
   const [angle, rotate] = useState(-12);
   const [portrait, zoom] = useState(false);
@@ -73,7 +72,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
     import("./petModel").then(async ({createPet,loadPet})=>{
       const asset=await loadPet(outfit);
       if(closed || !host.current) return;
-      view.current=createPet(canvas,model,asset);
+      view.current=createPet(canvas,asset);
       host.current.replaceChildren(canvas);
       render.current();
     }).catch(()=>{if(!closed) fail(true);});
@@ -83,7 +82,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
       view.current=null;
       canvas.remove();
     };
-  },[model,outfit]);
+  },[outfit]);
   return <div class="pet-preview">
     <div class="pet-camera">
       {[false,true].map((p,i)=><button type="button" aria-pressed={portrait===p}
@@ -129,16 +128,8 @@ export function PetSettings() {
         onChange={()=>save({enabled:!prefs.enabled})}/></label>
     </div>
     <div class="pet-wardrobe">
-      <Preview model={prefs.model} outfit={prefs.outfit}/>
+      <Preview outfit={prefs.outfit}/>
       <div class="pet-choices">
-        <div><strong>Kiểu nhân vật</strong>
-          <div class="pet-models">
-            {(["anime","natural"] as const).map(id=><button type="button" key={id}
-              aria-pressed={prefs.model===id} onClick={()=>save({model:id})}>
-              {id==="anime" ? "Anime 3D" : "Tỷ lệ gốc · GLB"}
-            </button>)}
-          </div>
-        </div>
         <div><div class="pet-line"><strong>Trang phục</strong><span>{outfits[prefs.outfit]}</span></div>
           <div class="pet-outfits">
             {ids.map((id,i)=><button type="button" key={id} title={outfits[id]} aria-label={outfits[id]}
@@ -169,7 +160,7 @@ export function RezePet() {
     let version = 0, shown = "";
     async function refresh(e?: Event) {
       // Hearts are read on every click, so toggling them keeps the running pet.
-      const look = JSON.stringify([current.enabled, current.model, current.outfit, current.size, media.matches]);
+      const look = JSON.stringify([current.enabled, current.outfit, current.size, media.matches]);
       if (e?.type === key && look === shown) return;
       shown = look;
       const id = ++version;
@@ -179,7 +170,7 @@ export function RezePet() {
       try {
         const { createPet, loadPet } = await import("./petModel");
         const asset=await loadPet(current.outfit);
-        if (version === id && layer.current) stop = roam(layer.current, canvas=>createPet(canvas,current.model,asset));
+        if (version === id && layer.current) stop = roam(layer.current, canvas=>createPet(canvas,asset));
       } catch (error) { console.warn("Reze Pet", error); }
     }
     media.addEventListener("change", refresh);
@@ -298,6 +289,7 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
   let idleSince = 0, nextWave = Infinity, waveAt = -Infinity, clicked = -Infinity;
   let frame = 0, last = 0, yaw = -.22, lastX = innerWidth / 2, lastY = innerHeight / 2;
   let pending = 0;
+  let pointer: { x: number; y: number } | undefined, lookX = 0, lookY = 0;
 
   function begin(next: Mode, now: number, ms: number) {
     mode = next;
@@ -444,8 +436,16 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     const waving = (now - waveAt) / WAVE_MS;
     const wave = waving >= 0 && waving < 1 ? smooth(Math.min(waving, 1 - waving) * 5) : 0;
     const click = Math.sin(Math.PI * Math.min(1, Math.max(0, now - clicked) / 480)) ** 2 * (1 - rest);
+    // Follow the cursor from the eyes, which sit about 28 units above the ledge standing
+    // and 13.5 lower seated (the edge offset cancels out with the layer shift).
+    const eyeY = y - (28 - 13.5 * rest) * scale;
+    const toX = pointer ? Math.tanh((pointer.x - x) / 260) : 0;
+    const toY = pointer ? Math.tanh((pointer.y - eyeY) / 260) : 0;
+    const follow = 1 - Math.exp(-dt / 140);
+    lookX += (toX - lookX) * follow;
+    lookY += (toY - lookY) * follow;
     try {
-      pet.draw(now / 1000, walk, yaw, jump, rest, wave, click, gait, wave ? waving : u, airborne, false, swing);
+      pet.draw(now / 1000, walk, yaw, jump, rest, wave, click, gait, wave ? waving : u, airborne, false, swing, lookX, lookY);
     } catch (error) { stop(); console.warn("Reze Pet", error); return; }
     layer.dataset.action = mode === "hop" ? "hop" : swing > .5 ? "swing" : mode;
     layer.style.transform = `translate3d(${x - 20 * scale}px,${y - 36 * scale + 8.5 * swing * scale}px,0)`;
@@ -477,6 +477,8 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
   spot = { element: first, fraction: .5 };
   settle(performance.now());
   window.addEventListener("click", click, { ...options, capture: true });
+  window.addEventListener("pointermove", e => { pointer = { x: e.clientX, y: e.clientY }; }, { ...options, passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { pointer = undefined; }, options);
   document.addEventListener("visibilitychange", () => {
     cancelAnimationFrame(frame);
     if (!document.hidden) frame = requestAnimationFrame(tick);
