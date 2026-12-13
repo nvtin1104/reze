@@ -9,6 +9,7 @@ import { Setup, SetupState } from "./pages/Setup";
 import { TgLogin } from "./pages/TgLogin";
 import { Todos } from "./pages/Todos";
 import { Avatar, useProfiles } from "./profile";
+import { RezePet } from "./RezePet";
 
 function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
   const [pw, setPw] = useState("");
@@ -169,11 +170,13 @@ export function App() {
   if (!st.has_admin) return <Setup st={st} onChange={refresh} />;
   if (!authed) return <Login onOk={() => { setLoggedOut(false); refresh(); }} loggedOut={loggedOut} />;
 
+  // The pet only roams signed-in pages. It keeps the same slot so switching workspaces does not restart it.
+  const withPet = (page: preact.JSX.Element) => <>{page}<RezePet /></>;
   if (cur === "life" && (sub === "wallets" || sub === "stats")) {
-    return <LazyLife sub={sub} onSub={(s) => go(`life/${s}`)} onBack={() => go("today/spend")} />;
+    return withPet(<LazyLife sub={sub} onSub={(s) => go(`life/${s}`)} onBack={() => go("today/spend")} />);
   }
   if (cur === "life") {
-    return <div class="muted" style="padding:40px;text-align:center">Đang chuyển tới Hôm nay…</div>;
+    return withPet(<div class="muted" style="padding:40px;text-align:center">Đang chuyển tới Hôm nay…</div>);
   }
 
   const curTab = TABS.find(([k]) => k === cur);
@@ -184,7 +187,7 @@ export function App() {
     // Revoke a Telegram session on the server too (no-op for the admin password / token).
     api("/api/auth/logout", { method: "POST" }).catch(() => {}).finally(() => { token.clear(); setLoggedOut(true); setAuthed(false); go(""); });
   };
-  return (
+  return withPet(
     <div class={`shell ${collapsed ? "nav-collapsed" : ""} ${drawer ? "drawer-open" : ""}`}>
       <div class="scrim" onClick={() => setDrawer(false)} />
       <aside class="sidenav" aria-label="Điều hướng">
