@@ -37,7 +37,7 @@ export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group,
   const fringe=joint("Fringe"), bun=joint("Bun"), mouth=joint("Mouth");
   const eyes=[joint("EyeR"),joint("EyeL")];
   // Keep a curved lash visible when the eye bone flattens during a blink.
-  const lashMaterial=new T.MeshBasicMaterial({color:0x2b1715});
+  const lashMaterial=new T.MeshBasicMaterial({color:0x332132});
   const lashes=eyes.map((eye,i)=>{
     const side=i===0?-1:1;
     const path=new T.CatmullRomCurve3([-.68,-.35,0,.34,.71].map(x=>
