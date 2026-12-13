@@ -16,6 +16,9 @@ class BinaryReader {
 }
 Object.assign(globalThis, {FileReader: BinaryReader});
 
+// Chestnut hair: base, under-layer, mid shade and a warm gloss streak.
+const HAIR=[0x5a3124,0x3a1d16,0x4a271c,0x7f4a32];
+
 function sculpt(outfit: string) {
   const scene = new T.Scene();
   const classic = outfit === "classic";
@@ -106,13 +109,24 @@ function sculpt(outfit: string) {
     return mesh(parent,color,geo);
   }
   const bell=(v:number)=>Math.exp(-v*v);
-  const skin=0xffdaca, hair=0x343253, dark=0x211e39, ink=0x211f30, white=0xfffbfa;
+  const skin=0xffdaca, ink=0x211f30, white=0xfffbfa;
+  const [hair,dark,shade,gloss]=HAIR;
+  const bow=0xa9412f;
   const body = joint(scene,0,16);
   const head = joint(body,0,11.24);
   head.scale.set(.826,.845,.825);
   form(body,skin,[[7,1.04,.96],[8.18,.762,.79,0,-.06],[9.14,.72,.77,0,-.17],[10.74,.86,.92,0,-.23]]);
-  if(!sporty) form(body,ink,[[8.33,.813,.89,0,-.09],[8.85,.795,.89,0,-.11]]);
-  if(!sporty) mesh(body,0xc2b9ac,new T.TorusGeometry(.22,.045,6,18)).position.set(.36,8.33,.84);
+  if(!sporty){
+    // A fine gold chain resting at the base of the neck with a small leaf charm.
+    const chain:XYZ[]=[];
+    for(let k=0;k<=24;k++){
+      const a=k/24*Math.PI*2;
+      chain.push([.86*Math.sin(a),8.27-.15*(1+Math.cos(a)),-.08+.9*Math.cos(a)]);
+    }
+    stroke(body,0xd9a84e,.022,chain);
+    const charm=oval(body,0xe7b85a,0,7.93,.99,.075,.12,.035);
+    charm.rotation.z=.5;
+  }
   const blouse=form(body,classic ? white : sporty ? 0xcee7eb : jeans ? 0xfff5de : 0x192138,[[1.4,1.98,1.35],[2.5,1.86,1.36],[3.3,2.12,1.54],[4,2,1.46],
     [5.4,2.36,1.66,0,.16],[6.35,2.42,1.52,0,.12],[7.22,2.7,1.28],[7.68,2.1,1.14],[8.03,.94,.95]]);
   const fabric=blouse.geometry.attributes.position;
@@ -140,7 +154,7 @@ function sculpt(outfit: string) {
     stroke(body,ink,.063,[[0,4.45,2],[.13,4.92,2],[0,5.1,2]]);
     oval(body,ink,0,5.08,2,.18,.18,.035);
   }
-  if (classic) oval(body,ink,0,6.93,1.55,.3,.29,.22);
+  if (classic) oval(body,bow,0,6.93,1.55,.3,.29,.22);
 
   const limbs = [-1,1].map(s => {
     if (classic || sporty) {
@@ -152,10 +166,10 @@ function sculpt(outfit: string) {
       stroke(body,0x47415c,.025,[[s*.18,2.44,1.51],[s*.2,1.33,1.61],[s*.15,.1,1.76]]);
       stroke(body,0xb0aaca,.032,[[s*2.24,7.54,.36],[s*2.12,6.87,.87],[s*2.22,6.08,.69],[s*2.23,5.26,.59]]);
     }
-    if (classic) stroke(body,ink,.116,[[0,6.96,1.63],[s*.88,7.23,1.69],[s*1.06,7.07,1.67],[s*.74,6.83,1.72],[0,6.96,1.72]]);
+    if (classic) stroke(body,bow,.116,[[0,6.96,1.63],[s*.88,7.23,1.69],[s*1.06,7.07,1.67],[s*.74,6.83,1.72],[0,6.96,1.72]]);
     if(!jeans) stroke(body,0x3b394c,.034,[[s*1.3,2.01,1.21],[s*1.76,1.36,1.29],[s*2.54,.64,.63]]);
     if (classic) form(body,ink,[[1.85,.144,.11,s*1.02,1.34],[2.53,.144,.11,s*.94,1.33]]);
-    if (classic) form(body,ink,[[4.55,.21,.07,s*.65,1.7],[5.7,.17,.08,s*.5,1.89],[6.96,.12,.1,s*.12,1.56]]);
+    if (classic) form(body,bow,[[4.55,.21,.07,s*.65,1.7],[5.7,.17,.08,s*.5,1.89],[6.96,.12,.1,s*.12,1.56]]);
     const arm = joint(body,s*2.39,6.98);
     if (outfit==="street" || apron) {
       const strap=apron ? canvasCloth : leather;
@@ -249,35 +263,54 @@ function sculpt(outfit: string) {
       const z=.163-.113*u*u-.021*v*v+.035*v;
       pts.setXYZ(j*61+i,x,y,z);
       const c=new T.Color(0xfffaf8);
-      if(r<.258){
-        const fibers=Math.sin(Math.atan2(y,x)*31)*.035;
-        c.set(0x105353).lerp(new T.Color(0x9ce88a),T.MathUtils.clamp(.48-y*2.35+fibers,0,1));
-        if(r>.234) c.lerp(new T.Color(0x182735),.84);
-        if(r<.081) c.set(0x172332);
+      if(r<.262){
+        // Honey-amber iris: deep copper under the lid, warm gold glow below,
+        // a bright inner ring around the pupil and radial fibres.
+        const fibers=Math.sin(Math.atan2(y,x)*27)*.05;
+        c.set(0x6b2a10).lerp(new T.Color(0xf6b04a),T.MathUtils.clamp(.42-y*2.6+fibers,0,1));
+        const ring=bell((r-.128)/.028);
+        c.lerp(new T.Color(0xffd98a),.45*ring);
+        if(r>.232) c.lerp(new T.Color(0x3a170b),.86);
+        if(r<.074) c.set(0x24100a);
       }
-      c.multiplyScalar(1-.32*Math.pow(Math.max(v,0),3));
+      c.multiplyScalar(1-.34*Math.pow(Math.max(v,0),3));
       irisColors.push(c.r,c.g,c.b);
     }
     cornea.setAttribute("color",new T.Float32BufferAttribute(irisColors,3));
     cornea.computeVertexNormals();
     mesh(eye,white,cornea);
-    oval(eye,0xffffff,-.09,.096,.18,.052,.056,.015);
-    oval(eye,0xfffbf8,.118,-.11,.18,.024,.023,.01);
-    strand(eye,0x211927,.065,.045,[[-.67*s,-.022,.07],[-.39*s,.173,.157],[.02*s,.238,.193],[.47*s,.172,.138],[.765*s,.109,.032]]);
-    stroke(eye,0x633943,.014,[[-.64*s,-.06,.073],[-.29*s,-.235,.132],[0,-.26,.14],[.41*s,-.161,.109],[.62*s,.019,.066]]);
-    for(const x of [.48,.54,.6]) strand(eye,ink,.024,.018,[[s*x,.161,.115],[s*(x+.064),.204,.126],[s*(x+.12),.28,.111]]);
-    strand(head,0x503842,.039,.032,[facePoint(.34*s,.205),facePoint(.76*s,.267),facePoint(1.24*s,.255),facePoint(1.59*s,.129)]);
-    for(let k=0;k<5;k++){
-      const x=s*(.93+k*.107),y=-.965-.025*Math.sin(k);
-      const h=.064+.045*Math.sin(k*.78);
-      stroke(head,0xe99190,.012,[facePoint(x-.032,y-h),facePoint(x,y),facePoint(x+.032,y+h)]);
+    // Catch-lights: a soft main glint, a small bounce and a four-point sparkle.
+    oval(eye,0xffffff,-.085*s,.1,.185,.064,.07,.015);
+    oval(eye,0xfff6e8,.11*s,-.12,.18,.03,.028,.01);
+    oval(eye,0xffffff,.06*s,.12,.186,.008,.038,.008);
+    oval(eye,0xffffff,.06*s,.12,.186,.034,.008,.008);
+    // Upper lash line with a lifted outer wing, crease and a light lower lash.
+    strand(eye,0x241517,.072,.046,[[-.68*s,-.03,.07],[-.4*s,.17,.157],[.02*s,.244,.193],[.46*s,.19,.14],[.74*s,.13,.05]]);
+    strand(eye,0x241517,.034,.026,[[.6*s,.16,.1],[.78*s,.2,.06],[.92*s,.3,.02]]);
+    stroke(eye,0xc98a80,.009,[[-.5*s,.27,.13],[-.1*s,.36,.17],[.36*s,.34,.15],[.62*s,.24,.08]]);
+    stroke(eye,0x7a4a45,.012,[[-.5*s,-.16,.1],[-.2*s,-.25,.135],[.1*s,-.255,.138],[.42*s,-.17,.105],[.6*s,-.04,.07]]);
+    // Soft, gently arched brows in warm brown.
+    strand(head,0x5c3833,.044,.03,[facePoint(.38*s,.2),facePoint(.78*s,.3),facePoint(1.2*s,.31),facePoint(1.56*s,.18)]);
+    // Round blush and a scatter of freckles across the cheeks and nose.
+    const blush=oval(head,0xff9a9a,0,0,0,.44,.2,.05);
+    blush.position.set(...facePoint(s*1.22,-1.02));
+    blush.position.z-=.03;
+    blush.rotation.y=s*.42;
+    for(const [fx,fy] of [[.46,-.92],[.62,-1.06],[.78,-.95],[.95,-1.1],[.33,-1.05]]){
+      const dot=oval(head,0xc97a5e,0,0,0,.028,.024,.012);
+      dot.position.set(...facePoint(s*fx,fy));
     }
-    stroke(head,0xa36c65,.014,[facePoint(s*.052,-1.24),facePoint(s*.105,-1.218),facePoint(s*.143,-1.226)]);
+    stroke(head,0xb07468,.015,[facePoint(s*.04,-1.26),facePoint(s*.1,-1.23),facePoint(s*.15,-1.25)]);
     return eye;
   });
   const mouth=joint(head,0,-1.68,0);
   const lip=(x:number,y:number):XYZ=>[x,y,facePoint(x,y-1.68)[2]];
-  strand(mouth,0x643b41,.025,.024,[lip(-.54,.064),lip(-.27,.015),lip(0,0),lip(.26,.012),lip(.54,.101)]);
+  // A small, relaxed smile with lifted corners and a hint of lower lip.
+  strand(mouth,0x6e3a40,.024,.024,[lip(-.46,.11),lip(-.24,.02),lip(0,-.015),lip(.24,.02),lip(.46,.11)]);
+  stroke(mouth,0x8a4a4e,.013,[lip(-.52,.15),lip(-.47,.11),lip(-.43,.08)]);
+  stroke(mouth,0x8a4a4e,.013,[lip(.43,.08),lip(.47,.11),lip(.52,.15)]);
+  const lower=oval(mouth,0xf0a7a2,0,0,0,.17,.045,.02);
+  lower.position.set(...lip(0,-.13));
 
   // One continuous crown. Sweep from the part to a high forehead, past
   // the temples and down to the nape, turning the edge under the skull.
@@ -298,38 +331,40 @@ function sculpt(outfit: string) {
   }
   crown.computeVertexNormals();
   mesh(head,hair,crown);
-  const bun=joint(head,0,-1.49,-2.59);
-  oval(bun,dark,0,0,0,1.18,1.03,.99);
-  for(let i=-2;i<=2;i++){
-    const h=i*.31;
-    strand(bun,i%2?hair:0x44385c,.34,.2,[[-1.11,h-.26,-.12],[-.62,h-.28,-.81],[.28,h,-1.01],[1.1,h+.4,-.26]]);
-  }
-  strand(bun,dark,.36,.32,[[0,0,0],[-.39,-1.06,0],[-.86,-1.63,-.61],[-1.59,-1.77,-.86]]);
-  strand(bun,hair,.28,.22,[[0,0,0],[.09,-1.11,-.07],[-.21,-1.96,-.4],[-.88,-2.37,-.83]]);
+  // Half-up high ponytail, tied with a mustard scrunchie.
+  const bun=joint(head,0,2.4,-2.95);
+  const tie=mesh(bun,0xe0a245,new T.TorusGeometry(.4,.19,8,20));
+  tie.rotation.x=-.9;
+  oval(bun,dark,0,0,-.05,.4,.38,.36);
+  strand(bun,hair,.56,.42,[[0,.05,-.15],[0,.32,-.72],[0,-.45,-1.28],[.05,-1.9,-1.42],[.14,-3.25,-1.12],[.34,-4.25,-.72]]);
+  strand(bun,shade,.34,.3,[[-.1,0,-.2],[-.2,.15,-.8],[-.32,-.85,-1.25],[-.4,-2.3,-1.2],[-.25,-3.5,-.9]]);
+  strand(bun,gloss,.09,.05,[[.08,.18,-.5],[.06,-.4,-1.55],[.1,-1.9,-1.72],[.24,-3.2,-1.4]]);
+  strand(bun,hair,.3,.24,[[.12,0,-.2],[.3,.1,-.75],[.48,-1,-1.15],[.62,-2.4,-1.05],[.78,-3.3,-.72]]);
+  for(const s of [-1,1]) strand(head,shade,.3,.16,[[s*1.95,1.3,-1.3],[s*1.35,1.95,-2.15],[s*.4,2.4,-2.95]]);
+  // Bob that flips outward just below the jaw.
   for(const s of [-1,1]){
-    strand(head,hair,.43,.49,[[-.18,3.09,.01],[s*1.31,2.32,.71],[s*2.05,.65,.87],[s*2.17,-.72,.91],[s*1.94,-2.52,1.35]]);
-    strand(head,0x302949,.25,.24,[[s*.49,2.61,.64],[s*1.81,1.17,1.21],[s*1.99,-.83,1.21],[s*1.69,-2.18,1.63]]);
-    strand(head,0x463c66,.063,.043,[[s*1.14,2.42,1.01],[s*1.97,1.56,1.27],[s*2.28,.34,1.16],[s*2.16,-1.11,1.03]]);
+    strand(head,hair,.3,.2,[[s*1.85,-1.6,1.35],[s*2.1,-2.45,1.25],[s*2.45,-2.75,1.05],[s*2.62,-2.55,.9]]);
+    strand(head,shade,.26,.18,[[s*2.2,-1.3,-.6],[s*2.35,-2.3,-.9],[s*2.7,-2.6,-1.05],[s*2.85,-2.35,-1.1]]);
   }
   strand(head,hair,.72,.44,[[-.49,2.98,.49],[-.15,2.36,1.51],[.99,1.52,1.94],[1.79,.4,1.44],[1.92,-1.29,1.48]]);
   strand(head,hair,.61,.39,[[-.25,2.93,.41],[-.79,2.11,1.69],[-1.39,1.11,1.84],[-1.84,.2,1.63],[-1.97,-1.29,1.52]]);
   const fringe=joint(head,-.44,2.63,1.51);
-  strand(fringe,hair,.33,.29,[[1.12,-.61,.11],[1.75,-1.58,.55],[2.09,-2.32,.54],[2.24,-3.38,.43],[2.23,-4.35,.37]]);
-  // Swept fringe, split at the tips. Leave both irises partly visible.
-  strand(fringe,hair,.54,.31,[[-.39,.39,-.55],[-.04,-.79,.43],[.86,-1.74,.96],[1.89,-2.66,.89],[2.04,-3.94,.83],[1.81,-5.69,.56]]);
-  strand(fringe,0x312e4e,.128,.103,[[-.06,-.49,.4],[.22,-1.51,1.01],[1.19,-2.23,1.03],[1.84,-3.34,1.02],[1.89,-4.1,.84],[1.53,-5.15,.64]]);
-  strand(fringe,hair,.49,.24,[[-.16,.31,-.52],[.36,-.84,.66],[1.38,-1.8,.83],[2.16,-2.94,.56],[2.3,-4.36,.41]]);
-  strand(fringe,0x302d4c,.23,.16,[[-.41,-.29,.22],[-.15,-1.27,.87],[.61,-2.07,1.14],[1.52,-2.62,.96]]);
-  strand(fringe,0x4b476d,.05,.027,[[-.13,-.65,.68],[.5,-1.54,1.21],[1.37,-2.16,1.19],[1.99,-2.94,1.04]]);
-  strand(fringe,dark,.052,.032,[[-.35,-.62,.71],[-.38,-1.59,1.03],[.05,-2.2,1.18],[.59,-2.62,1.14]]);
+  // Curtain bangs parted just off centre, framing the face and clearing the eyes.
+  const F=(x:number,y:number,z:number):XYZ=>[x+.44,y-2.63,z-1.51];
+  for(const s of [-1,1]){
+    strand(fringe,hair,.42,.28,[F(.2,3,.9),F(s*.7+.2,2.4,2.05),F(s*1.3+.1,1.3,2.4),F(s*1.75,.2,2.02),F(s*1.95,-.7,1.58)]);
+    strand(fringe,shade,.26,.2,[F(.15,2.9,.95),F(s*.55+.15,2.2,2.2),F(s*1.05,1.1,2.55),F(s*1.4,.25,2.35),F(s*1.55,-.35,2.05)]);
+    strand(fringe,gloss,.05,.03,[F(s*.55+.2,2.5,2.2),F(s*1.2+.1,1.4,2.62),F(s*1.65,.3,2.3)]);
+    strand(fringe,hair,.22,.14,[F(.1,2.95,.9),F(s*.22,2.2,2.3),F(s*.45,1.1,2.62),F(s*.56,.58,2.62)]);
+  }
   for (const s of [-1,1]){
     strand(head,hair,.39,.43,[[s*1.09,2.71,1.11],[s*1.77,1.38,1.49],[s*1.9,-.45,1.45],[s*1.75,-2.37,1.52]]);
     strand(head,dark,.15,.16,[[s*1.88,1.79,.48],[s*2.36,.2,.62],[s*2.14,-1.54,.71],[s*2.35,-1.98,.94]]);
     strand(head,hair,.31,.27,[[s*1.29,1.99,1.24],[s*1.67,1.09,1.63],[s*1.84,.12,1.56],[s*1.94,-.94,1.46],[s*1.62,-2.26,1.69]]);
-    strand(head,0x302b4a,.18,.14,[[s*1.98,.8,-1.46],[s*1.97,-.32,-1.83],[s*1.5,-1.13,-2.05],[s*.57,-1.69,-2.45]]);
+    strand(head,shade,.18,.14,[[s*1.98,.8,-1.46],[s*1.97,-.32,-1.83],[s*1.5,-1.13,-2.05],[s*.57,-1.69,-2.45]]);
     for(let k=0;k<5;k++){
       const a=k*.24;
-      strand(head,k%2?hair:0x3c395c,.19,.115,[[-.12,3.14,-.31],[s*(1.18+a*.59),2.12,-1.91+a],[s*(1.53+a*.68),.48,-2.47+a],[s*.72,-1.58,-2.53]]);
+      strand(head,k%2?hair:gloss,.19,.115,[[-.12,3.14,-.31],[s*(1.18+a*.59),2.12,-1.91+a],[s*(1.53+a*.68),.48,-2.47+a],[s*.72,-1.58,-2.53]]);
     }
   }
   return {scene,body,head,bun,fringe,eyes,mouth,limbs};
@@ -402,7 +437,7 @@ function rig(outfit:string){
       const c=color?new T.Color(color.getX(i),color.getY(i),color.getZ(i)):obj.material.color.clone();
       // Subtle contact shading at the neckline and hems.
       if(src===hips) c.multiplyScalar(1-.19*smooth(p.y,22,24.7));
-      if(src===skull && c.b>c.r) c.multiplyScalar(.8+.3*smooth(p.y,26.5,30));
+      if(src===skull && HAIR.includes(obj.material.color.getHex())) c.multiplyScalar(.8+.3*smooth(p.y,26.5,30));
       col.push(c.r,c.g,c.b);
       let a=src,b=src,w=0;
       if(src===hips){b=chest;w=smooth(p.y,17.6,21);}

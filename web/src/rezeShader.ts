@@ -16,14 +16,15 @@ export function styleAvatar(avatar:T.Object3D) {
         float keyLight = dot(normal, normalize(vec3(-0.43, 0.69, 0.78)));
         float lightBand = smoothstep(0.04,0.14,keyLight);
         float skinMask = smoothstep(0.14,0.4,albedo.r-albedo.b);
-        float hairMask = smoothstep(0.021,0.05,albedo.b-albedo.r) *
-                         (1.0-smoothstep(0.12,0.25,albedo.b));
+        // Chestnut hair: warm but far darker than skin, iris gold or freckles.
+        float hairMask = smoothstep(0.02,0.05,albedo.r-albedo.b) *
+                         (1.0-smoothstep(0.22,0.32,albedo.r));
         vec3 shadowTint = mix(vec3(.57,.55,.69), vec3(.91,.63,.67),skinMask);
         vec3 toon = albedo * mix(shadowTint,vec3(1.04,1.01,1.03),lightBand);
         float edge = 1.0 - max(0.,normal.z);
         float silk = (1.-smoothstep(.012,.1,abs(normal.y-.42+.11*normal.x)))
                      * smoothstep(.26,.82,normal.z);
-        toon += hairMask * vec3(.046,.038,.071) * silk;
+        toon += hairMask * vec3(.085,.052,.03) * silk;
         toon += smoothstep(.56,.94,edge) * smoothstep(-.1,.72,normal.x)
                 * vec3(.071,.058,.112);
         outgoingLight = mix(toon,outgoingLight,.23);
@@ -31,7 +32,7 @@ export function styleAvatar(avatar:T.Object3D) {
       `);
     };
     if(!(obj instanceof T.SkinnedMesh)) return;
-    const ink = new T.MeshBasicMaterial({color:0x2a203d,side:T.BackSide,vertexColors:true});
+    const ink = new T.MeshBasicMaterial({color:0x2e1f1e,side:T.BackSide,vertexColors:true});
     materials.push(ink);
     ink.onBeforeCompile=shader=>{
       shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>",`
