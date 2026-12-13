@@ -123,12 +123,13 @@ export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group,
   const sole=new T.Vector3();
   avatar.traverse(node=>{if(node instanceof T.SkinnedMesh) node.frustumCulled=false;});
   return {
-    draw(t:number, walk:number, yaw:number, jump:number, rest:number, wave:number, click:number, phase=t*9, progress=t%1, airborne=jump, preview=false) {
+    // rest 0..1 lowers into the seated pose; swing 0..1 turns it into sitting on an
+    // edge with the legs hanging and swaying like on a swing.
+    draw(t:number, walk:number, yaw:number, jump:number, rest:number, wave:number, click:number, phase=t*9, progress=t%1, airborne=jump, preview=false, swing=0) {
       const stride = Math.sin(phase)*walk;
-      // Rest runs from standing through a seated key pose (.5) to side sleep.
       const ease=T.MathUtils.smoothstep;
-      const sit=ease(rest,0,.5), roll=ease(rest,.52,1);
-      const curl=ease(rest,.76,1);
+      const sit=ease(rest,0,1), roll=0, curl=0;
+      const pump=Math.sin(t*2.7)*swing;
       const lean=Math.sin(Math.PI*sit);
       const brace=Math.sin(Math.PI*roll);
       const breath=Math.sin(t*2.8)*(1-roll)+Math.sin(t*1.65)*roll;
@@ -136,31 +137,37 @@ export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group,
       const sway=.024*Math.sin(t*1.42)*idle;
       stage.rotation.y=preview ? yaw : 0;
       if(preview) yaw=0;
-      body.position.y = (16 + click*1.45 - 13.5*sit + .55*roll)*unit;
+      // On an edge the hips sit 8.5 units higher in the frame; the caller lowers the layer to match.
+      body.position.y = (16 + click*1.45 - 13.5*sit + .55*roll + 8.5*swing)*unit;
       if(preview && jump && jumpHeight && trajectory){
         const y=jumpHeight.evaluate(progress*trajectory.times[trajectory.times.length-1])[1];
         body.position.y+=Math.max(0,y-16*unit)*airborne;
       }
       body.position.x = (.14*walk*Math.cos(phase)+sway*5+1.2*roll)*unit;
-      chest.rotation.set(.018*breath+.35*lean+.09*sit+.07*roll,
+      chest.rotation.set(.018*breath+.35*lean*(1-swing)+.09*sit+.07*roll-.07*pump,
         -.106*stride-.16*brace,sway-.066*wave+.16*brace+.012*breath);
-      body.rotation.set(.045*walk, yaw*(1-sit)+.052*stride-.48*sit*(1-ease(rest,.5,.78)),
+      body.rotation.set(.045*walk, yaw*(1-sit)+.052*stride-.48*sit,
         roll*1.56+.025*walk*Math.cos(phase), "ZXY");
+      // Turn three-quarters on the edge so the thighs read as seated, not foreshortened.
+      body.rotation.y=body.rotation.y*(1-swing)-.62*swing;
       head.rotation.set(.12*lean+.1*roll-.12*click-.075*walk-.012*breath,
         -yaw*(.36*walk+.31*jump+.18*wave)+.21*sit*(1-roll),
         .16*wave+.024*breath-.065*roll-.12*brace-sway*.6);
       bun.rotation.z=.18*stride-.09*lean-.08*brace;
       for (const {s,arm,elbow,hand,leg,knee,foot} of limbs) {
         const upper=s===1;
-        const thigh=-1.46*sit+(upper ? .87 : .62)*curl;
-        const shin=1.35*sit-(upper ? .96 : 1.16)*curl;
-        leg.rotation.set(thigh,0,s*.09*sit*(1-curl)+.04*curl);
+        const swingThigh=-1.5+.16*pump+.05*s*Math.sin(t*2.7+1);
+        const swingShin=.42*pump+.08*s*Math.sin(t*2.7+.6);
+        const thigh=T.MathUtils.lerp(-1.46*sit+(upper ? .87 : .62)*curl,swingThigh,swing);
+        const shin=T.MathUtils.lerp(1.35*sit-(upper ? .96 : 1.16)*curl,swingShin,swing);
+        leg.rotation.set(thigh,0,s*(.09*sit*(1-curl)*(1-swing)+.05*swing)+.04*curl);
         knee.rotation.set(shin-thigh,0,0);
         foot.rotation.set(-shin+.27*curl,0,0);
         hand.rotation.set(0,s*(.34+.32*sit),s*.063);
-        arm.rotation.set(-.52*lean-.82*sit+(upper ? -.55 : -1.02)*roll+(upper?0:1.02)*brace,
-          0,s*(.17+.52*click+.14*lean+.08*sit)+sway);
-        elbow.rotation.set(-.17-.79*sit-.63*roll+(upper?0:.73)*brace,0,-s*.42*sit);
+        // Hands rest on the edge beside the hips while swinging.
+        arm.rotation.set((-.52*lean-.82*sit)*(1-swing)-.12*swing+(upper ? -.55 : -1.02)*roll+(upper?0:1.02)*brace,
+          0,s*(.17+.52*click+.14*lean+.08*sit+.12*swing)+sway);
+        elbow.rotation.set(-.17-(.79*sit+.63*roll)*(1-swing)-.25*swing+(upper?0:.73)*brace,0,-s*.42*sit*(1-swing));
       }
       animate("Walk",phase/(2*Math.PI)%1,walk);
       animate("Wave",progress,wave);
@@ -183,7 +190,7 @@ export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group,
       }
       const blink=1-T.MathUtils.smoothstep(Math.abs(t%4-3.86),0,.135);
       eyes.forEach((eye,i)=>{
-        const closed=Math.max(ease(rest,.71,.98),i===0?click:0,blink);
+        const closed=Math.max(i===0?click:0,blink);
         const lid=T.MathUtils.smoothstep(closed,.68,.96);
         eye.scale.y=Math.max(.002,(natural ? .88 : 1.12)*(1-closed));
         eye.position.z=lashes[i].position.z-.43*unit*lid;

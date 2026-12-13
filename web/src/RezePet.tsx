@@ -28,10 +28,7 @@ const captions = ["Sơ mi", "Dạo phố", "Thể thao", "Tạp dề", "Ca tối
 const petMedia = "(any-pointer: fine) and (any-hover: hover) and (prefers-reduced-motion: no-preference)";
 
 // Timing shared by the ledge loop and the wardrobe preview.
-const WAVE_MS = 2200, SLEEP_MS = 7600, WAKE_MS = 1580;
-// Seconds from lying down to the seated key pose, the pause there, and the roll onto one side.
-const SIT_S = 1.05, PAUSE_S = 1.62, ROLL_S = 1.22;
-const SETTLED_MS = (PAUSE_S + ROLL_S) * 1000;
+const WAVE_MS = 2200, SIT_MS = 900, IDLE_SIT_MS = 9000, SWING_S = 6;
 
 function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   const host = useRef<HTMLDivElement>(null);
@@ -46,12 +43,16 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   render.current = () => {
     view.current?.frame(portrait);
     const t=elapsed.current;
-    const u=t/[1,1.1,1.9,1.9,4,SLEEP_MS/1000][action]%1;
+    const u=t/[1,1.1,1.9,1.9,4,SWING_S][action]%1;
     const blend=Math.min(1,u*7,(1-u)*7);
     const flight=Math.min(1,Math.max(0,(u-.34)/.36));
-    const rest=action===4 ? .5*Math.min(1,u*4,(1-u)*4) : action===5 ? restPose(u) : 0;
+    const swinging=action===5;
+    // While swinging, wave once in the second half of the loop.
+    const waveU=swinging ? (u-.5)/(WAVE_MS/1000/SWING_S) : u;
+    const wave=action===2 ? blend : swinging && waveU>0 && waveU<1 ? Math.min(1,waveU*5,(1-waveU)*5) : 0;
+    const rest=action===4 ? Math.min(1,u*4,(1-u)*4) : swinging ? 1 : 0;
     view.current?.draw(t,action===1?1:0,angle*Math.PI/180,action===3?blend:0,rest,
-      action===2?blend:0,0,u*2*Math.PI,u,action===3?Math.sin(flight*Math.PI)**2:0,true);
+      wave,0,u*2*Math.PI,swinging ? waveU : u,action===3?Math.sin(flight*Math.PI)**2:0,true,swinging ? 1 : 0);
   };
   useEffect(()=>{
     let frame=0;
@@ -106,7 +107,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
         <output>{angle}°</output>
       </div>}
     <div class="pet-actions" role="group" aria-label="Xem chuyển động">
-      {["Dừng","Đi bộ","Vẫy tay","Nhảy","Ngồi","Nằm"].map((text,i)=>
+      {["Dừng","Đi bộ","Vẫy tay","Nhảy","Ngồi","Xích đu"].map((text,i)=>
         <button type="button" key={text} aria-pressed={action===i}
           onClick={()=>{setAction(i);if(i) zoom(false);}}>{text}</button>)}
     </div>
@@ -194,161 +195,173 @@ export function RezePet() {
   return <div hidden ref={layer} class="reze-pet" aria-hidden="true"/>;
 }
 
-type Ledge = { element: Element; fraction: number };
+
+// Surfaces the pet can stand on. Their top edges are the paths it walks along.
 const surfaces = ".hero,.card,.bento-cell,.side-profile,.sidenav-list a,.today-tabs,.seg,.item,.compose,.bubble,.page-head,.demo-btn,.keep-card,.keep-composer-bar,.keep-modal,.sheet";
+// Menu-like items where the pet sits on the edge and swings its legs.
+const menus = ".sidenav-list a,.today-tabs,.seg";
 
-function point(ledge: Ledge, size: number) {
-  const { element, fraction } = ledge;
-  if (!element.isConnected || element.closest('[aria-hidden="true"]')) return;
+// A walkable top edge: the range the character's centre may occupy, and its height.
+// null stands for the bottom of the viewport, a floor that links every column.
+type Span = { left: number; right: number; y: number };
+type Spot = { element: Element | null; fraction: number };
+type Step = { kind: "walk"; to: number } | { kind: "hop"; element: Element | null; to: number };
+
+function span(element: Element | null, size: number): Span | undefined {
+  const pad = size * .65;
+  if (!element) return { left: pad, right: innerWidth - pad, y: innerHeight - 6 };
+  if (!element.isConnected || element.closest('[aria-hidden="true"],.pet-studio')) return;
   const rect = element.getBoundingClientRect();
-  const left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth);
-  if (right - left < size * 1.4 || rect.height < 16 || rect.top < size + 8 || rect.top > innerHeight - 5) return;
-  const x = left + size * .65 + fraction * (right - left - size * 1.3);
-  const hit = document.elementFromPoint(x, rect.top + 4);
+  const left = Math.max(rect.left, 0) + pad, right = Math.min(rect.right, innerWidth) - pad;
+  if (right < left || rect.height < 16 || rect.top < size + 8 || rect.top > innerHeight - 8) return;
+  const hit = document.elementFromPoint((left + right) / 2, rect.top + 4);
   if (!hit || !element.contains(hit)) return;
-  return { x, y: rect.top };
+  return { left, right, y: rect.top };
 }
+const at = (s: Span, fraction: number) => s.left + fraction * (s.right - s.left);
+const fractionAt = (s: Span, x: number) => s.right > s.left ? Math.min(1, Math.max(0, (x - s.left) / (s.right - s.left))) : .5;
 
-function choose(size: number, previous?: Ledge) {
-  const choices: Ledge[] = [];
+function ledges(size: number) {
+  const found: (Element | null)[] = [null];
   for (const element of document.querySelectorAll(surfaces)) {
-    if (element.closest(".pet-studio") || element === previous?.element) continue;
-    const ledge = { element, fraction: .68 + Math.random() * .24 };
-    if (point(ledge, size)) choices.push(ledge);
-    if (choices.length === 24) break;
+    if (span(element, size)) found.push(element);
+    if (found.length > 80) break;
   }
-  const preferred = choices.filter(l => !l.element.matches(".sidenav-list a,.side-profile,.page-head,.demo-btn"));
-  const pool = preferred.length && Math.random() < .85 ? preferred : choices;
-  return pool[Math.floor(Math.random() * pool.length)];
+  return found;
 }
 
-// Pause on the seated pose before lowering onto one side and again on waking.
-function restPose(u:number) {
-  const seconds=Math.min(u,1-u)*SLEEP_MS/1000;
-  return .5*(Math.min(1,seconds/SIT_S)+Math.min(1,Math.max(0,seconds-PAUSE_S)/ROLL_S));
+// Shortest route along edges: walk horizontally, then hop straight up or down
+// onto another edge that overlaps at that x. Never moves diagonally.
+function plan(from: Spot, goal: Element, goalX: number, size: number): Step[] | undefined {
+  const nodes = ledges(size);
+  if (!nodes.includes(from.element)) nodes.push(from.element);
+  const spans = nodes.map(n => span(n, size));
+  const start = nodes.indexOf(from.element), end = nodes.indexOf(goal);
+  if (end < 0 || !spans[start] || !spans[end]) return;
+  const cost = nodes.map(() => Infinity), x = nodes.map(() => 0);
+  const prev = nodes.map(() => -1), done = nodes.map(() => false);
+  cost[start] = 0;
+  x[start] = at(spans[start]!, from.fraction);
+  for (;;) {
+    let a = -1;
+    for (let i = 0; i < nodes.length; i++) if (!done[i] && cost[i] < Infinity && (a < 0 || cost[i] < cost[a])) a = i;
+    if (a < 0 || a === end) break;
+    done[a] = true;
+    const sa = spans[a]!;
+    nodes.forEach((n, b) => {
+      const sb = spans[b];
+      if (done[b] || !sb || b === a) return;
+      const l = Math.max(sa.left, sb.left), r = Math.min(sa.right, sb.right);
+      if (r < l) return;
+      const hop = Math.min(r, Math.max(l, x[a]));
+      const c = cost[a] + Math.abs(x[a] - hop) + Math.abs(sa.y - sb.y) * 1.4 + 80 + (n ? 0 : 260);
+      if (c < cost[b]) { cost[b] = c; x[b] = hop; prev[b] = a; }
+    });
+  }
+  if (cost[end] === Infinity) return;
+  const chain: number[] = [];
+  for (let i = end; i >= 0; i = prev[i]) chain.unshift(i);
+  const steps: Step[] = [];
+  chain.forEach((n, i) => {
+    const here = spans[n]!;
+    const leave = i + 1 < chain.length ? x[chain[i + 1]] : Math.min(here.right, Math.max(here.left, goalX));
+    steps.push({ kind: "walk", to: fractionAt(here, leave) });
+    if (i + 1 < chain.length) {
+      const next = chain[i + 1];
+      steps.push({ kind: "hop", element: nodes[next], to: fractionAt(spans[next]!, x[next]) });
+    }
+  });
+  return steps;
 }
 
 function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnType<typeof import("./petModel").createPet>) {
   const canvas = document.createElement("canvas");
   const pet = create(canvas);
-  const nap = document.createElement("span");
-  nap.textContent = "zZ";
-  layer.replaceChildren(canvas, nap);
+  layer.replaceChildren(canvas);
   const size = current.size;
   const scale = size / 31.5;
   layer.style.width = 40 * scale + "px";
   const events = new AbortController();
   const options = { signal: events.signal };
-  let frame = 0, last = 0, clicked = -Infinity, yaw = 0;
-  let ledge: Ledge | undefined;
-  let origin: Ledge | undefined;
-  let phase: "walk" | "wave" | "sleep" | "jump" = "walk";
-  let start = 0, duration = 0, from = 0, to = 0, visits = 0;
-  let waking = 0, sleep = 0;
-  const smooth = (x:number) => {
-    const t=Math.min(1,Math.max(0,x));
+  const smooth = (v:number) => {
+    const t=Math.min(1,Math.max(0,v));
     return t*t*(3-2*t);
   };
-  function begin(next: typeof phase, now: number, ms: number) {
-    phase = next;
-    layer.dataset.action = next;
+
+  let spot: Spot | undefined;
+  let steps: Step[] = [];
+  let goal: { element: Element; x: number } | undefined;
+  type Mode = "idle" | "walk" | "hop" | "sit" | "stand";
+  let mode: Mode = "idle", start = 0, duration = 0;
+  let fromFraction = 0, toFraction = 0, hopFrom = 0, hopTo: Element | null = null;
+  let rest = 0, swing = 0, restFrom = 0, swingFrom = 0, swingTo = 0;
+  let idleSince = 0, nextWave = Infinity, waveAt = -Infinity, clicked = -Infinity;
+  let frame = 0, last = 0, yaw = -.22, lastX = innerWidth / 2, lastY = innerHeight / 2;
+  let pending = 0;
+
+  function begin(next: Mode, now: number, ms: number) {
+    mode = next;
     start = now;
     duration = ms;
   }
-  function walk(place: Ledge, now: number) {
-    from = place.fraction;
-    const width = place.element.getBoundingClientRect().width;
-    const step = Math.min(.48, 145 / width);
-    to = from > .5 ? from - step : from + step;
-    begin("walk", now, 1300 + step * width * 9);
+  function sitDown(now: number) {
+    restFrom = rest;
+    swingFrom = swing;
+    swingTo = spot?.element?.matches(menus) ? 1 : 0;
+    begin("sit", now, SIT_MS);
   }
-  function stop() {
-    events.abort();
-    cancelAnimationFrame(frame);
-    layer.hidden = true;
-    pet.dispose();
-    layer.replaceChildren();
+  function settle(now: number) {
+    begin("idle", now, Infinity);
+    idleSince = now;
+    nextWave = now + 6000 + Math.random() * 6000;
+    if (rest < 1 && spot?.element?.matches(menus)) sitDown(now);
   }
-  function tick(now: number) {
-    frame = requestAnimationFrame(tick);
-    const dt = now - last;
-    if (layer.hidden && dt < 250) return;
-    // Only slow the clock once the character is fully at rest.
-    if (phase === "sleep" && sleep === 1 && now-start < duration-SETTLED_MS && dt < 48) return;
-    last = now;
-    let pos = ledge && point(ledge, size);
-    if (!pos || !ledge) {
-      ledge = choose(size);
-      pos = ledge && point(ledge, size);
-      if (!pos || !ledge) { layer.hidden = true; return; }
-      walk(ledge, now);
+  // Take the next step of the route, standing up first if seated.
+  function advance(now: number): void {
+    if (goal && spot) {
+      steps = plan(spot, goal.element, goal.x, size) ?? [];
+      goal = undefined;
     }
-    if (now - start >= duration) {
-      if (phase === "walk") {
-        if (++visits % 2) begin("wave", now, WAVE_MS);
-        else begin("sleep", now, SLEEP_MS);
-      } else if (phase === "jump") walk(ledge, now);
-      else {
-        const next = choose(size, ledge);
-        const landing = next && point(next, size);
-        if (landing) {
-          origin = ledge;
-          ledge = next;
-          begin("jump", now, Math.min(1900, 1330 + .5*Math.hypot(landing.x-pos.x,landing.y-pos.y)));
-          pos = landing;
-        } else walk(ledge, now);
-      }
+    if (steps.length && rest > .001) {
+      restFrom = rest;
+      swingFrom = swing;
+      begin("stand", now, SIT_MS * .8);
+      return;
     }
-    // Fall back to walking before sampling the phase clock if the takeoff ledge is gone.
-    const takeoff = phase === "jump" ? origin && point(origin, size) : undefined;
-    if (phase === "jump" && !takeoff) walk(ledge, now);
-    const u = Math.max(0,(now - start) / duration);
-    const ease = smooth(u);
-    const envelope = smooth(Math.min(u,1-u)*5);
-    let angle = -.22, jump = 0, gait = 0, airborne=0;
-    if (phase === "walk") {
-      ledge.fraction = from + (to - from) * ease;
-      // Match steps to distance travelled along the ledge, even during acceleration.
-      const bounds = ledge.element.getBoundingClientRect();
-      const span = Math.min(innerWidth, bounds.right) - Math.max(0, bounds.left) - size * 1.3;
-      gait = Math.abs(ledge.fraction - from) * span * Math.PI / (12 * scale);
-      angle = Math.sign(to - from) * .81 * envelope - .22 * (1-envelope);
-      const target = point(ledge, size);
-      if (!target) { ledge = undefined; layer.hidden = true; return; }
-      pos = target;
-    } else if (phase === "jump" && takeoff) {
-      const a = takeoff;
-      // CMU 83_42: crouch, takeoff, flight, landing, recovery.
-      jump = envelope;
-      const flight=Math.min(1,Math.max(0,(u-.34)/.36));
-      airborne = Math.sin(Math.PI*flight)**2;
-      angle = -.22 + (Math.sign(pos.x-a.x)*.95+.22)*jump;
-      pos.x = a.x + (pos.x - a.x) * smooth(flight);
-      const baseline=a.y + (pos.y - a.y) * smooth(flight);
-      const room=Math.max(0,baseline-size-5);
-      pos.y = baseline - airborne * Math.min(size*.92,room*.85);
+    const step = steps.shift();
+    const here = spot && span(spot.element, size);
+    if (!step || !spot || !here) return settle(now);
+    if (step.kind === "walk") {
+      fromFraction = spot.fraction;
+      toFraction = step.to;
+      const distance = Math.abs(toFraction - fromFraction) * (here.right - here.left);
+      if (distance < 3) return advance(now);
+      begin("walk", now, 350 + distance * 7);
+    } else {
+      const target = span(step.element, size);
+      if (!target) { steps = []; return settle(now); }
+      hopFrom = here.y;
+      hopTo = step.element;
+      toFraction = step.to;
+      begin("hop", now, 760 + Math.min(1000, Math.abs(target.y - here.y) * 1.1));
     }
-    yaw += (angle - yaw) * (1 - Math.exp(-dt / 110));
-    sleep = phase === "sleep" ? restPose(u) : Math.max(0,waking-(now-clicked)/WAKE_MS);
-    const waveProgress=phase==="wave" ? Math.max(0,1-(duration-(now-start))/WAVE_MS) : u;
-    const click = Math.sin(Math.PI * Math.min(1,Math.max(0,now-clicked)/480))**2 * (1-sleep);
-    try {
-      pet.draw(now / 1000, phase === "walk" ? envelope : 0, yaw, jump, sleep,
-        phase === "wave" ? smooth(Math.min(waveProgress,1-waveProgress)*5) : 0, click, gait,waveProgress,airborne);
-    } catch (error) { stop(); console.warn("Reze Pet", error); return; }
-    layer.style.transform = `translate3d(${pos.x - 20 * scale}px,${pos.y - 36 * scale}px,0)`;
-    nap.hidden = sleep < .95;
-    layer.hidden = false;
   }
-  function click(e: MouseEvent) {
-    if (layer.hidden || e.button !== 0 || !e.detail) return;
-    // The layer ignores pointer events, so test the click against the character's box.
-    const box = canvas.getBoundingClientRect();
-    if (e.clientX < box.left + box.width*.25 || e.clientX > box.right - box.width*.25 ||
-        e.clientY < box.top + box.height*.15 || e.clientY > box.bottom) return;
-    clicked = performance.now();
-    waking = sleep;
-    if (phase === "sleep") begin("wave", clicked, WAVE_MS+WAKE_MS*waking);
+  // Put the pet on the closest visible edge when its own edge scrolls away or is removed.
+  function relocate(now: number) {
+    let best: Spot | undefined, distance = Infinity;
+    for (const element of ledges(size)) {
+      const s = span(element, size)!;
+      const x = Math.min(s.right, Math.max(s.left, lastX));
+      const d = Math.abs(x - lastX) + Math.abs(s.y - lastY) + (element ? 0 : 400);
+      if (d < distance) { distance = d; best = { element, fraction: fractionAt(s, x) }; }
+    }
+    spot = best;
+    steps = [];
+    rest = swing = 0;
+    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320 });
+    settle(now);
+  }
+  function hearts() {
     if (!current.hearts) return;
     for (const i of [-1.5,-.5,.5,1.5]) {
       const heart = document.createElement("i");
@@ -360,6 +373,109 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
       ], { duration: 620, delay: Math.abs(i)*45, fill: "both" }).onfinish = () => heart.remove();
     }
   }
+  function greet(now: number) {
+    if (mode === "walk" || mode === "hop") return;
+    waveAt = now;
+    nextWave = now + WAVE_MS + 7000 + Math.random() * 6000;
+  }
+  function stop() {
+    events.abort();
+    clearTimeout(pending);
+    cancelAnimationFrame(frame);
+    layer.hidden = true;
+    pet.dispose();
+    layer.replaceChildren();
+  }
+
+  function tick(now: number) {
+    frame = requestAnimationFrame(tick);
+    const dt = now - last;
+    if (layer.hidden && dt < 250) return;
+    last = now;
+    let here = spot && span(spot.element, size);
+    if (!spot || !here || mode === "hop" && !span(hopTo, size)) {
+      relocate(now);
+      here = spot && span(spot.element, size);
+      if (!spot || !here) { layer.hidden = true; return; }
+    }
+    if (mode === "idle" && goal) advance(now);
+    else if (now - start >= duration) {
+      if (mode === "hop") spot = { element: hopTo, fraction: toFraction };
+      if (mode === "walk") spot.fraction = toFraction;
+      if (mode === "sit") { rest = 1; swing = swingTo; settle(now); }
+      else if (mode !== "idle") advance(now);
+      here = span(spot.element, size) ?? here;
+    }
+    if (mode === "idle" && rest === 0 && now - idleSince > IDLE_SIT_MS) sitDown(now);
+    if (mode === "idle" && rest === 1 && now > nextWave) {
+      greet(now);
+      hearts();
+    }
+
+    const u = duration === Infinity ? 0 : Math.max(0, Math.min(1, (now - start) / duration));
+    const ease = smooth(u), envelope = smooth(Math.min(u, 1-u) * 5);
+    let x = at(here, spot.fraction), y = here.y;
+    let angle = -.22, walk = 0, gait = 0, jump = 0, airborne = 0;
+    if (mode === "walk") {
+      spot.fraction = fromFraction + (toFraction - fromFraction) * ease;
+      x = at(here, spot.fraction);
+      walk = envelope;
+      gait = Math.abs(spot.fraction - fromFraction) * (here.right - here.left) * Math.PI / (12 * scale);
+      angle = Math.sign(toFraction - fromFraction) * .81 * envelope - .22 * (1 - envelope);
+    } else if (mode === "hop") {
+      // Straight up or down: x stays on the landing spot, only y travels.
+      const target = span(hopTo, size)!;
+      x = at(target, toFraction);
+      jump = envelope;
+      const flight = Math.min(1, Math.max(0, (u - .34) / .36));
+      airborne = Math.sin(Math.PI * flight) ** 2;
+      const baseline = hopFrom + (target.y - hopFrom) * smooth(flight);
+      y = baseline - airborne * Math.min(size * .6, Math.max(0, baseline - size - 5) * .85);
+    } else if (mode === "sit") {
+      rest = restFrom + (1 - restFrom) * ease;
+      swing = swingFrom + (swingTo - swingFrom) * ease;
+    } else if (mode === "stand") {
+      rest = restFrom * (1 - ease);
+      swing = swingFrom * (1 - ease);
+    }
+    lastX = x;
+    lastY = y;
+    yaw += (angle - yaw) * (1 - Math.exp(-dt / 110));
+    const waving = (now - waveAt) / WAVE_MS;
+    const wave = waving >= 0 && waving < 1 ? smooth(Math.min(waving, 1 - waving) * 5) : 0;
+    const click = Math.sin(Math.PI * Math.min(1, Math.max(0, now - clicked) / 480)) ** 2 * (1 - rest);
+    try {
+      pet.draw(now / 1000, walk, yaw, jump, rest, wave, click, gait, wave ? waving : u, airborne, false, swing);
+    } catch (error) { stop(); console.warn("Reze Pet", error); return; }
+    layer.dataset.action = mode === "hop" ? "hop" : swing > .5 ? "swing" : mode;
+    layer.style.transform = `translate3d(${x - 20 * scale}px,${y - 36 * scale + 8.5 * swing * scale}px,0)`;
+    layer.hidden = false;
+  }
+
+  function click(e: MouseEvent) {
+    if (e.button !== 0 || !e.detail) return;
+    // The layer ignores pointer events, so test the click against the character's box.
+    const box = canvas.getBoundingClientRect();
+    if (!layer.hidden && e.clientX > box.left + box.width*.25 && e.clientX < box.right - box.width*.25 &&
+        e.clientY > box.top + box.height*.15 && e.clientY < box.bottom) {
+      clicked = performance.now();
+      greet(clicked);
+      hearts();
+      return;
+    }
+    // Walk to whatever card or menu item was clicked, once the page has reacted to the click.
+    const target = (e.target as Element | null)?.closest?.(surfaces);
+    if (!target || target.closest(".pet-studio")) return;
+    const x = e.clientX;
+    clearTimeout(pending);
+    pending = window.setTimeout(() => { if (span(target, size)) goal = { element: target, x }; }, 160);
+  }
+
+  // Start seated on the current menu item, or standing on the first visible card.
+  const active = document.querySelector(".sidenav-list a.on,.sidenav-list a[aria-current]");
+  const first = active && span(active, size) ? active : ledges(size)[1] ?? null;
+  spot = { element: first, fraction: .5 };
+  settle(performance.now());
   window.addEventListener("click", click, { ...options, capture: true });
   document.addEventListener("visibilitychange", () => {
     cancelAnimationFrame(frame);
