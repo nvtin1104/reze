@@ -25,7 +25,13 @@ let current = read();
 
 const ids = Object.keys(outfits) as Outfit[];
 const captions = ["Sơ mi", "Dạo phố", "Thể thao", "Tạp dề", "Ca tối"];
-let cachedImages: Partial<Record<Outfit,string>> | undefined;
+const petMedia = "(any-pointer: fine) and (any-hover: hover) and (prefers-reduced-motion: no-preference)";
+
+// Timing shared by the ledge loop and the wardrobe preview.
+const WAVE_MS = 2200, SLEEP_MS = 7600, WAKE_MS = 1580;
+// Seconds from lying down to the seated key pose, the pause there, and the roll onto one side.
+const SIT_S = 1.05, PAUSE_S = 1.62, ROLL_S = 1.22;
+const SETTLED_MS = (PAUSE_S + ROLL_S) * 1000;
 
 function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   const host = useRef<HTMLDivElement>(null);
@@ -40,7 +46,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
   render.current = () => {
     view.current?.frame(portrait);
     const t=elapsed.current;
-    const u=t/[1,1.1,1.9,1.9,4,7.6][action]%1;
+    const u=t/[1,1.1,1.9,1.9,4,SLEEP_MS/1000][action]%1;
     const blend=Math.min(1,u*7,(1-u)*7);
     const flight=Math.min(1,Math.max(0,(u-.34)/.36));
     const rest=action===4 ? .5*Math.min(1,u*4,(1-u)*4) : action===5 ? restPose(u) : 0;
@@ -109,17 +115,7 @@ function Preview({ model, outfit }: Pick<Preferences,"model"|"outfit">) {
 
 export function PetSettings() {
   const [prefs,set]=useState(current);
-  const [images,setImages]=useState(cachedImages);
-  useEffect(()=>{
-    if(cachedImages) return;
-    const id=window.setTimeout(()=>{
-      import("./petModel").then(async ({outfitImages})=>{
-        cachedImages ??= await outfitImages(ids);
-        setImages(cachedImages);
-      }).catch(()=>{}); // Text labels remain usable without WebGL.
-    },150);
-    return ()=>clearTimeout(id);
-  },[]);
+  const supported=matchMedia(petMedia).matches;
   function save(change: Partial<Preferences>) {
     current = { ...current, ...change };
     set(current);
@@ -146,7 +142,7 @@ export function PetSettings() {
           <div class="pet-outfits">
             {ids.map((id,i)=><button type="button" key={id} title={outfits[id]} aria-label={outfits[id]}
               aria-pressed={prefs.outfit===id} onClick={()=>save({outfit:id})}>
-              <div>{images?.[id] && <img src={images[id]} alt=""/>}</div>
+              <div><img src={`/models/thumbs/${id}.webp`} alt="" loading="lazy" decoding="async"/></div>
               {captions[i]}
             </button>)}
           </div>
@@ -159,6 +155,7 @@ export function PetSettings() {
           checked={prefs.hearts} onChange={()=>save({hearts:!prefs.hearts})}/></label>
       </div>
     </div>
+    {!supported && <small>Pet chỉ hiện trên máy có chuột và khi không bật chế độ giảm chuyển động.</small>}
     <small>Kéo để xoay Reze. Lựa chọn được lưu trên trình duyệt này.</small>
   </section>;
 }
@@ -166,10 +163,14 @@ export function PetSettings() {
 export function RezePet() {
   const layer = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const media = matchMedia("(any-pointer: fine) and (any-hover: hover) and (prefers-reduced-motion: no-preference)");
+    const media = matchMedia(petMedia);
     let stop: (() => void) | undefined;
-    let version = 0;
-    async function refresh() {
+    let version = 0, shown = "";
+    async function refresh(e?: Event) {
+      // Hearts are read on every click, so toggling them keeps the running pet.
+      const look = JSON.stringify([current.enabled, current.model, current.outfit, current.size, media.matches]);
+      if (e?.type === key && look === shown) return;
+      shown = look;
       const id = ++version;
       stop?.();
       stop = undefined;
@@ -223,8 +224,8 @@ function choose(size: number, previous?: Ledge) {
 
 // Pause on the seated pose before lowering onto one side and again on waking.
 function restPose(u:number) {
-  const seconds=Math.min(u,1-u)*7.6;
-  return .5*(Math.min(1,seconds/1.05)+Math.min(1,Math.max(0,seconds-1.62)/1.22));
+  const seconds=Math.min(u,1-u)*SLEEP_MS/1000;
+  return .5*(Math.min(1,seconds/SIT_S)+Math.min(1,Math.max(0,seconds-PAUSE_S)/ROLL_S));
 }
 
 function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnType<typeof import("./petModel").createPet>) {
@@ -273,7 +274,7 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     const dt = now - last;
     if (layer.hidden && dt < 250) return;
     // Only slow the clock once the character is fully at rest.
-    if (phase === "sleep" && sleep === 1 && now-start < duration-2850 && dt < 48) return;
+    if (phase === "sleep" && sleep === 1 && now-start < duration-SETTLED_MS && dt < 48) return;
     last = now;
     let pos = ledge && point(ledge, size);
     if (!pos || !ledge) {
@@ -284,8 +285,8 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     }
     if (now - start >= duration) {
       if (phase === "walk") {
-        if (++visits % 2) begin("wave", now, 2200);
-        else begin("sleep", now, 7600);
+        if (++visits % 2) begin("wave", now, WAVE_MS);
+        else begin("sleep", now, SLEEP_MS);
       } else if (phase === "jump") walk(ledge, now);
       else {
         const next = choose(size, ledge);
@@ -298,6 +299,9 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
         } else walk(ledge, now);
       }
     }
+    // Fall back to walking before sampling the phase clock if the takeoff ledge is gone.
+    const takeoff = phase === "jump" ? origin && point(origin, size) : undefined;
+    if (phase === "jump" && !takeoff) walk(ledge, now);
     const u = Math.max(0,(now - start) / duration);
     const ease = smooth(u);
     const envelope = smooth(Math.min(u,1-u)*5);
@@ -312,23 +316,21 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
       const target = point(ledge, size);
       if (!target) { ledge = undefined; layer.hidden = true; return; }
       pos = target;
-    } else if (phase === "jump" && origin) {
-      const a = point(origin, size);
-      if (a) {
-        // CMU 83_42: crouch, takeoff, flight, landing, recovery.
-        jump = envelope;
-        const flight=Math.min(1,Math.max(0,(u-.34)/.36));
-        airborne = Math.sin(Math.PI*flight)**2;
-        angle = -.22 + (Math.sign(pos.x-a.x)*.95+.22)*jump;
-        pos.x = a.x + (pos.x - a.x) * smooth(flight);
-        const baseline=a.y + (pos.y - a.y) * smooth(flight);
-        const room=Math.max(0,baseline-size-5);
-        pos.y = baseline - airborne * Math.min(size*.92,room*.85);
-      } else walk(ledge, now);
+    } else if (phase === "jump" && takeoff) {
+      const a = takeoff;
+      // CMU 83_42: crouch, takeoff, flight, landing, recovery.
+      jump = envelope;
+      const flight=Math.min(1,Math.max(0,(u-.34)/.36));
+      airborne = Math.sin(Math.PI*flight)**2;
+      angle = -.22 + (Math.sign(pos.x-a.x)*.95+.22)*jump;
+      pos.x = a.x + (pos.x - a.x) * smooth(flight);
+      const baseline=a.y + (pos.y - a.y) * smooth(flight);
+      const room=Math.max(0,baseline-size-5);
+      pos.y = baseline - airborne * Math.min(size*.92,room*.85);
     }
     yaw += (angle - yaw) * (1 - Math.exp(-dt / 110));
-    sleep = phase === "sleep" ? restPose(u) : Math.max(0,waking-(now-clicked)/1580);
-    const waveProgress=phase==="wave" ? Math.max(0,1-(duration-(now-start))/2200) : u;
+    sleep = phase === "sleep" ? restPose(u) : Math.max(0,waking-(now-clicked)/WAKE_MS);
+    const waveProgress=phase==="wave" ? Math.max(0,1-(duration-(now-start))/WAVE_MS) : u;
     const click = Math.sin(Math.PI * Math.min(1,Math.max(0,now-clicked)/480))**2 * (1-sleep);
     try {
       pet.draw(now / 1000, phase === "walk" ? envelope : 0, yaw, jump, sleep,
@@ -339,11 +341,14 @@ function roam(layer: HTMLDivElement, create: (canvas:HTMLCanvasElement)=>ReturnT
     layer.hidden = false;
   }
   function click(e: MouseEvent) {
-    if (layer.hidden || e.button !== 0 || !e.detail || !(e.target instanceof Node) ||
-        !ledge?.element.contains(e.target)) return;
+    if (layer.hidden || e.button !== 0 || !e.detail) return;
+    // The layer ignores pointer events, so test the click against the character's box.
+    const box = canvas.getBoundingClientRect();
+    if (e.clientX < box.left + box.width*.25 || e.clientX > box.right - box.width*.25 ||
+        e.clientY < box.top + box.height*.15 || e.clientY > box.bottom) return;
     clicked = performance.now();
     waking = sleep;
-    if (phase === "sleep") begin("wave", clicked, 2200+1580*waking);
+    if (phase === "sleep") begin("wave", clicked, WAVE_MS+WAKE_MS*waking);
     if (!current.hearts) return;
     for (const i of [-1.5,-.5,.5,1.5]) {
       const heart = document.createElement("i");

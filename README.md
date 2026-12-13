@@ -19,6 +19,7 @@ The database was created with funding from NSF EIA-0196217. See [usage terms](ht
 Run `node scripts/retarget.mjs` to regenerate the 40 Hz quaternion data from CMU, or pass a directory with the original ASF and AMC files.
 Run `node scripts/reze-model.mts` with Node 22.24+ to rebuild the models from the checked-in data.
 Set `GLTFPACK` to the path to gltfpack 1.3's cli.js to compress the web assets.
+After changing a model, run `node scripts/reze-thumbs.mjs` and open the printed URL to refresh the wardrobe thumbnails.
 The viewer adds cel shading, garment deformation, ledge placement, gaze and procedural sleep poses.
 
 ## Layout

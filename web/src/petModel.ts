@@ -216,6 +216,7 @@ export function createPet(canvas: HTMLCanvasElement, model:Model, asset:T.Group,
 }
 
 // Reuse one context to render all five wardrobe thumbnails.
+// Used by scripts/reze-thumbs.mjs to refresh web/public/models/thumbs.
 export async function outfitImages(ids: Outfit[]) {
   const models = await Promise.all(ids.map(loadPet));
   const renderer = new T.WebGLRenderer({ alpha:true, antialias:true });
