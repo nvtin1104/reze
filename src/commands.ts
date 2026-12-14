@@ -4,7 +4,7 @@ import {
   tryManageMessage,
   type BotAction,
 } from "./ai/actions";
-import { aiCommandReply, deliverAiReply } from "./ai/chat";
+import { aiCommandReply, deliverAiReply, replyManaged } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { handleReceiptCallback } from "./ai/receipt";
 import { Ctx } from "./config";
@@ -74,26 +74,7 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
     return true;
   }
 
-  if (managed.needConfirm) {
-    const reply = await aiCommandReply(
-      c,
-      `Anh vừa gửi lệnh /${cmd}. Em chưa ghi sổ. Tóm tắt fact sau và nhờ anh nhấn Xác nhận hoặc trả lời có/không:\n${managed.facts}`,
-      managed.facts,
-    );
-    await sendTgText(c, owner, reply, "ai", [[
-      { text: "Xác nhận", callback_data: "ax:y" },
-      { text: "Hủy", callback_data: "ax:n" },
-    ]]);
-    await afterReply(c);
-    return true;
-  }
-
-  const reply = await aiCommandReply(
-    c,
-    `Vừa thực hiện thao tác quản lý từ lệnh /${cmd}. Kết quả thật (bám sát, không bịa):\n${managed.facts}`,
-    managed.facts,
-  );
-  await deliverAiReply(c, owner, reply);
+  await replyManaged(c, owner, managed);
   await afterReply(c);
   return true;
 }
@@ -162,17 +143,23 @@ export async function handleCallback(
     return;
   }
 
+  // Card buttons answer the tap first (so the button stops spinning), then write and reword the card.
+  let answered = false;
+  const answer = async (text: string) => {
+    if (answered) return;
+    answered = true;
+    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text }).catch(() => {});
+  };
+
   const receipt = data.match(/^rx:([ynboa]):([A-Za-z0-9_-]+)$/);
   if (receipt) {
-    const text = await handleReceiptCallback(c, receipt[1], receipt[2], msg);
-    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
+    await answer(await handleReceiptCallback(c, receipt[1], receipt[2], msg, answer));
     return;
   }
 
   const actionConfirm = data.match(/^ax:([yn])$/);
   if (actionConfirm) {
-    const text = await handleActionConfirmCallback(c, actionConfirm[1] as "y" | "n", msg);
-    await tg(c, "answerCallbackQuery", undefined, { callback_query_id: cb.id, text });
+    await answer(await handleActionConfirmCallback(c, actionConfirm[1] as "y" | "n", msg, answer));
     return;
   }
 

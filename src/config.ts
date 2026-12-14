@@ -134,6 +134,17 @@ export async function setS(c: Ctx, key: string, value: string) {
   c.s[key] = value;
 }
 
+/**
+ * Atomically remove a setting and return the value it had, or null when it was already gone.
+ * Two concurrent callers (a double-tapped button) can never both get the value.
+ */
+export async function takeS(c: Ctx, key: string): Promise<string | null> {
+  const row = await c.env.DB.prepare("DELETE FROM settings WHERE key=? RETURNING value")
+    .bind(key).first<{ value: string }>();
+  delete c.s[key];
+  return row?.value ?? null;
+}
+
 export async function delS(c: Ctx, key: string) {
   await c.env.DB.prepare("DELETE FROM settings WHERE key=?").bind(key).run();
   delete c.s[key];

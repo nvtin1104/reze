@@ -22,6 +22,22 @@ export async function tg(c: Ctx, method: string, body?: BodyInit, json_?: unknow
 
 export type InlineKeyboard = { text: string; callback_data: string }[][];
 
+/** Replace the text of a bot message (a confirm card). Without a keyboard the buttons go away. */
+export async function editCard(
+  c: Ctx,
+  msg: { chat_id: number | string; message_id: number } | undefined,
+  text: string,
+  keyboard?: InlineKeyboard,
+): Promise<void> {
+  if (!msg) return;
+  await tg(c, "editMessageText", undefined, {
+    chat_id: msg.chat_id,
+    message_id: msg.message_id,
+    text: text.slice(0, 4000),
+    reply_markup: { inline_keyboard: keyboard ?? [] },
+  }).catch((e) => console.error("editCard", e));
+}
+
 /** Send a message to the owner's Telegram and record it in the conversation history. */
 export async function sendTgText(
   c: Ctx,
@@ -29,12 +45,14 @@ export async function sendTgText(
   text: string,
   src: "ai" | "system",
   keyboard?: InlineKeyboard,
-): Promise<MsgRow> {
+): Promise<MsgRow & { tg_message_id?: number }> {
   const payload: Record<string, unknown> = { chat_id: chat, text: text.slice(0, 4000) };
   if (keyboard?.length) payload.reply_markup = { inline_keyboard: keyboard };
   const r = await tg(c, "sendMessage", undefined, payload);
   if (!r.ok) throw new Error(r.description ?? "sendMessage failed");
-  return saveMsg(c, chat, "out", src, text);
+  const row = await saveMsg(c, chat, "out", src, text);
+  const sent = (r as { result?: { message_id?: number } }).result?.message_id;
+  return typeof sent === "number" ? { ...row, tg_message_id: sent } : row;
 }
 
 /**

@@ -1,13 +1,14 @@
 import { addClip } from "../clips";
-import { Ctx, delS, getS, setS, tzOffset } from "../config";
+import { Ctx, delS, getS, setS, takeS, tzOffset } from "../config";
 import { createExpenses, deleteExpense, getExpense, listExpenses, updateExpense } from "../life/expenses";
 import { getLifeSummary } from "../life/stats";
-import { EXPENSE_CATEGORIES, fmtVnd, localNowParts, normalizeCategory, parseVnd } from "../life/types";
+import { EXPENSE_CATEGORIES, findAmount, fmtVnd, localNowParts, normalizeCategory, parseVnd } from "../life/types";
 import {
   calcNetBalance,
   deleteWallet,
   formatWalletLine,
   listWalletBalances,
+  matchWallet,
   payDebt,
   createWallet,
   reconcileWallet,
@@ -16,7 +17,8 @@ import {
   tidyWalletName,
 } from "../life/wallets";
 import { createNote, deleteNote, getNote, listNotes, noteTitle, updateNote } from "../notes";
-import { tg } from "../telegram";
+import { editCard } from "../telegram";
+import { sayResult } from "./chat";
 import { fmtLocal, fmtLocalFull, parseLocalFull, parseWhen } from "../timeutil";
 import { createTodo, deleteTodo, listTodos, updateTodo } from "../todos";
 import { now } from "../utils";
@@ -90,6 +92,10 @@ export type ManageResult = {
   facts: string;
   /** Show Telegram inline Xác nhận / Hủy buttons. */
   needConfirm?: boolean;
+  /** Set when a piece is missing: context for asking only that piece (`facts` is the plain question). */
+  missing?: string;
+  /** Only lookups ran (balance, lists, search): the facts are the answer and must be told in full. */
+  readonly?: boolean;
 };
 
 type PendingPayload = { exp: number; actions: BotAction[]; summary: string };
@@ -165,7 +171,7 @@ export function looksLikeManage(text: string): boolean {
   if (!t || t.length > 2000) return false;
   if (CONFIRM_RE.test(t) || CANCEL_RE.test(t)) return true;
   if (MANAGE_RE.test(t)) return true;
-  if (AMOUNT_RE.test(t) && /(ví|tiền|mặt|momo|chi|tiêu|mua|ăn|uống|cafe|cà\s*phê|nước|phở|cơm|nạp|thêm|rút|chuyển|ngân\s*hàng|bank)/i.test(t)) return true;
+  if (findAmount(t, { bareMeansK: SPEND_VERB_RE.test(t) }) && /(ví|tiền|mặt|momo|chi|tiêu|mua|hết|tốn|ăn|uống|cafe|cà\s*phê|nước|phở|cơm|nạp|thêm|rút|chuyển|ngân\s*hàng|bank)/i.test(t)) return true;
   return false;
 }
 
@@ -173,14 +179,11 @@ const CONFIRM_RE = /^(?:có|ok|oke|okay|ừ|ừm|đúng|xác\s*nhận|confirm|ye
 const CANCEL_RE = /^(?:không|hủy|huỷ|thôi|cancel|no|n|đừng)[\s!.]*$/i;
 const MANAGE_RE =
   /(?:thêm\s+\d|nạp\s+|cộng\s+\d|rút\s+\d|chi\s+\d|tiêu\s+\d|mua\s+\d|chuyển\s+\d|trả\s*nợ|đối\s*soát|ngân\s*sách|số\s*dư|xem\s*ví|tạo\s+ví|thêm\s+ví|ghi\s*chú|tìm\s*ghi\s*chú|note\b|nhắc\s+|todo\b|danh\s*sách\s*việc|nhớ\s*[:：]|nhớ\s+rằng|quên\s*[:：]|clip\b|copy\s+|xóa\s+|xoá\s+|sửa\s+|cập\s*nhật|check\s*todo|check\s*note)/i;
-const AMOUNT_RE = /(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|củ|cu|đ|vnd)?/i;
+/** Spend verbs: after these a bare "45" means 45k ("chi 45 ăn phở", "hết 20 gửi xe"). */
+const SPEND_VERB_RE = /(?:^|\s)(?:chi|tiêu|mua|hết|tốn|mất)\s/i;
 
-function extractAmount(raw: string): number | null {
-  const money = raw.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|củ|cu)\b/i)
-    || raw.match(/(\d{1,3}(?:[.,]\d{3})+)\s*(?:đ|d|vnd)?\b/i)
-    || raw.match(/(\d+)\s*(?:đ|d|vnd)\b/i);
-  if (!money) return null;
-  return parseVnd(money[0].trim());
+function extractAmount(raw: string, bareMeansK = false): number | null {
+  return findAmount(raw, { bareMeansK })?.value ?? null;
 }
 
 function parseAmountField(v: unknown): number | null {
@@ -207,6 +210,26 @@ async function loadPending(c: Ctx): Promise<PendingPayload | null> {
   }
 }
 
+/** Claim the staged actions atomically, so a double tap / "ok ok" can't run them twice. */
+async function takePending(c: Ctx): Promise<PendingPayload | null> {
+  const raw = await takeS(c, PENDING_KEY);
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as PendingPayload & { action?: BotAction };
+    const actions = Array.isArray(p.actions) ? p.actions : p.action ? [p.action] : [];
+    if (!actions.length || !p.exp || p.exp < now()) return null;
+    return { exp: p.exp, actions, summary: p.summary || "" };
+  } catch {
+    return null;
+  }
+}
+
+/** When the staged manage action was created (seconds), or 0 when nothing is waiting. */
+export async function pendingActionSince(c: Ctx): Promise<number> {
+  const p = await loadPending(c);
+  return p ? p.exp - PENDING_TTL_SEC : 0;
+}
+
 async function savePending(c: Ctx, actions: BotAction[], summary: string) {
   const payload: PendingPayload = { exp: now() + PENDING_TTL_SEC, actions, summary };
   await setS(c, PENDING_KEY, JSON.stringify(payload));
@@ -225,11 +248,8 @@ function markConfirmed(a: BotAction): BotAction {
   return a;
 }
 
-function amountToken(rest: string): string | null {
-  const m = rest.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|củ|cu)\b/i)
-    || rest.match(/(\d{1,3}(?:[.,]\d{3})+)\s*(?:đ|d|vnd|đồng)?\b/i)
-    || rest.match(/(\d+)\s*(?:đ|d|vnd|đồng)\b/i);
-  return m?.[0] ?? null;
+function amountToken(rest: string, bareMeansK = false): string | null {
+  return findAmount(rest, { bareMeansK })?.token ?? null;
 }
 
 function cleanWalletName(raw: string): string {
@@ -274,7 +294,7 @@ function isMoneyQuestion(t: string): boolean {
 }
 
 function spendDescription(t: string): string {
-  const token = amountToken(t);
+  const token = amountToken(t, SPEND_VERB_RE.test(` ${t} `));
   let desc = (token ? t.replace(token, " ") : t).replace(/\s+/g, " ").trim();
   for (let i = 0; i < 4; i++) {
     const next = desc
@@ -297,7 +317,7 @@ function looseSpendAction(t: string): BotAction | null {
   if (t.length > 120 || isMoneyQuestion(t)) return null;
   if (/(?:nạp|cộng|rút|chuyển|trả\s*nợ|đối\s*soát|ngân\s*sách)\b/i.test(t)) return null;
   if (/^(?:thêm|xem|số\s*dư|ví|nhớ|quên|nhắc|todo|note|ghi\s*chú|copy|clip)\b/i.test(t)) return null;
-  const amount = extractAmount(t);
+  const amount = extractAmount(t, SPEND_VERB_RE.test(` ${t} `));
   if (!amount || amount <= 0) return null;
   const description = spendDescription(t);
   if (!/\p{L}{2,}/u.test(description)) return null;
@@ -412,10 +432,10 @@ export function heuristicActions(text: string): BotAction[] {
   const spend = t.match(/^(?:chi|tiêu|mua)\s+(.+)$/i);
   if (spend) {
     const rest = spend[1].trim();
-    const amount = extractAmount(rest);
+    const amount = extractAmount(rest, true);
     if (amount && amount > 0) {
       const desc = rest
-        .replace(amountToken(rest) ?? "", " ")
+        .replace(amountToken(rest, true) ?? "", " ")
         .replace(/\s+/g, " ")
         .trim() || "Chi tiêu";
       const walletHint = rest.match(/\b(momo|zalopay|tiền\s*mặt|tm|banking|vcb|tpbank)\b/i)?.[1];
@@ -748,9 +768,8 @@ export async function executeAction(c: Ctx, action: BotAction): Promise<ActionOu
           : { status: "cancelled", fact: "Không có thao tác nào đang chờ xác nhận." };
       }
       case "confirm.execute": {
-        const p = await loadPending(c);
+        const p = await takePending(c);
         if (!p?.actions?.length) return { status: "need_info", fact: "Không có thao tác nào đang chờ xác nhận." };
-        await clearPending(c);
         const parts: string[] = [];
         for (const a of p.actions) {
           const r = await executeAction(c, markConfirmed(a));
@@ -1134,6 +1153,151 @@ export async function executeActions(c: Ctx, actions: BotAction[]): Promise<Acti
   return out;
 }
 
+// ---- Asking only for what is missing ("chuyển 100k" → "từ ví nào sang ví nào anh?") ----
+
+const SLOT_KEY = "pending_bot_slot";
+const SLOT_TTL_SEC = 180;
+
+type MoneySlot = {
+  type: "wallet.transfer" | "wallet.topup" | "wallet.withdraw" | "wallet.pay_debt" | "expense.create";
+  amount?: number;
+  from?: string;
+  to?: string;
+  wallet?: string;
+  description?: string;
+  exp: number;
+};
+
+const SLOT_VERB: Record<MoneySlot["type"], string> = {
+  "wallet.transfer": "chuyển tiền",
+  "wallet.topup": "nạp tiền",
+  "wallet.withdraw": "rút tiền",
+  "wallet.pay_debt": "trả nợ",
+  "expense.create": "ghi chi tiêu",
+};
+
+function walletAfter(t: string, words: string): string | undefined {
+  const m = t.match(new RegExp(`(?:^|\\s)(?:${words})\\s+(?:ví\\s+)?(.+?)(?=\\s+(?:từ|sang|qua|đến|tới|vào|vô|bằng|dùng)\\s|\\s*$)`, "i"));
+  const name = m ? cleanWalletName(m[1]) : "";
+  return name && !findAmount(name) ? name : undefined;
+}
+
+/** Read a money request the parser could not complete into a partial slot. */
+export function startSlot(t: string): MoneySlot | null {
+  const type: MoneySlot["type"] | null =
+    /trả\s*nợ/i.test(t) ? "wallet.pay_debt"
+    : /chuyển/i.test(t) ? "wallet.transfer"
+    : /(?:^|\s)(?:nạp|cộng)(?:\s|$)|^thêm\s+\d/i.test(t) ? "wallet.topup"
+    : /(?:^|\s)rút(?:\s|$)/i.test(t) ? "wallet.withdraw"
+    : /^(?:chi|tiêu|mua)(?:\s|$)/i.test(t) ? "expense.create"
+    : null;
+  if (!type) return null;
+  const slot: MoneySlot = { type, exp: now() + SLOT_TTL_SEC };
+  slot.amount = findAmount(t, { bareMeansK: type === "expense.create" })?.value;
+  if (type === "wallet.transfer" || type === "wallet.pay_debt") {
+    slot.from = walletAfter(t, "từ|bằng|dùng");
+    slot.to = type === "wallet.pay_debt" ? walletAfter(t, "nợ") : walletAfter(t, "sang|qua|đến|tới|vào|vô");
+  } else if (type !== "expense.create") {
+    slot.wallet = walletAfter(t, "vào|vô|từ|ở");
+  } else {
+    const token = amountToken(t, true);
+    const desc = (token ? t.replace(token, " ") : t).replace(/^(?:chi|tiêu|mua)\s+/i, "").replace(/\s+/g, " ").trim();
+    if (desc) slot.description = desc;
+  }
+  return slot;
+}
+
+export function slotMissing(s: MoneySlot): ("amount" | "from" | "to" | "wallet" | "description")[] {
+  const out: ("amount" | "from" | "to" | "wallet" | "description")[] = [];
+  if (!s.amount) out.push("amount");
+  if (s.type === "wallet.transfer" || s.type === "wallet.pay_debt") {
+    if (!s.from) out.push("from");
+    if (!s.to) out.push("to");
+  } else if (s.type === "expense.create") {
+    if (!s.description) out.push("description");
+  } else if (!s.wallet) out.push("wallet");
+  return out;
+}
+
+function slotAction(s: MoneySlot): BotAction {
+  const amount = s.amount!;
+  switch (s.type) {
+    case "wallet.transfer": return { type: s.type, amount, from: s.from, to: s.to };
+    case "wallet.pay_debt": return { type: s.type, amount, from: s.from, to: s.to };
+    case "wallet.topup": return { type: s.type, amount, wallet: s.wallet };
+    case "wallet.withdraw": return { type: s.type, amount, wallet: s.wallet };
+    case "expense.create":
+      return { type: s.type, amount, description: s.description, category: guessCategory(s.description ?? "") };
+  }
+}
+
+async function askSlot(c: Ctx, slot: MoneySlot): Promise<ManageResult> {
+  const missing = slotMissing(slot);
+  await setS(c, SLOT_KEY, JSON.stringify(slot));
+  const amt = slot.amount ? ` ${fmtVnd(slot.amount)}` : "";
+  const ask =
+    missing.includes("amount") ? `${SLOT_VERB[slot.type][0].toUpperCase()}${SLOT_VERB[slot.type].slice(1)} bao nhiêu vậy anh?`
+    : missing.includes("from") && missing.includes("to") ? `Chuyển${amt} từ ví nào sang ví nào anh?`
+    : missing.includes("from") ? `Lấy${amt} từ ví nào vậy anh?`
+    : missing.includes("to") ? (slot.type === "wallet.pay_debt" ? `Trả${amt} cho khoản nợ nào anh?` : `Chuyển${amt} sang ví nào anh?`)
+    : missing.includes("wallet") ? `${slot.type === "wallet.withdraw" ? "Rút" : "Nạp"}${amt} ${slot.type === "wallet.withdraw" ? "từ" : "vào"} ví nào anh?`
+    : `Khoản${amt} này là tiền gì vậy anh?`;
+  const facts = `Anh muốn ${SLOT_VERB[slot.type]}${amt}. Còn thiếu: ${missing.join(", ")}. Câu hỏi gợi ý: ${ask}`;
+  return { outcomes: [{ status: "need_info", fact: ask }], facts: ask, missing: facts };
+}
+
+/** A short reply while a slot waits fills it; anything else drops the slot and is handled normally. */
+async function fillSlot(c: Ctx, text: string): Promise<ManageResult | null> {
+  const raw = (c.s[SLOT_KEY] ?? "").trim();
+  if (!raw) return null;
+  let slot: MoneySlot;
+  try { slot = JSON.parse(raw) as MoneySlot; } catch { await delS(c, SLOT_KEY); return null; }
+  const t = normalizeManageText(text);
+  if (slot.exp < now() || t.length > 80) { await delS(c, SLOT_KEY); return null; }
+  if (CANCEL_RE.test(t)) {
+    await delS(c, SLOT_KEY);
+    return { outcomes: [{ status: "cancelled", fact: "Anh bảo thôi, em không ghi." }], facts: "Anh bảo thôi, em không ghi." };
+  }
+
+  const missing = slotMissing(slot);
+  let changed = false;
+  if (missing.includes("amount")) {
+    const a = findAmount(t, { bareMeansK: true });
+    if (a) { slot.amount = a.value; changed = true; }
+  }
+  const wallets = await listWalletBalances(c).catch(() => []);
+  const known = (name: string) => (wallets.length ? matchWallet(wallets, name)?.name : undefined);
+  if (missing.includes("from") || missing.includes("to")) {
+    const from = walletAfter(t, "từ|bằng|dùng");
+    const to = walletAfter(t, slot.type === "wallet.pay_debt" ? "nợ|cho" : "sang|qua|đến|tới|vào|vô");
+    if (from && missing.includes("from")) { slot.from = from; changed = true; }
+    if (to && missing.includes("to")) { slot.to = to; changed = true; }
+    // "tiền mặt sang momo" / just "momo"
+    const pair = t.match(/^(?:ví\s+)?(.+?)\s+(?:sang|qua|đến|tới|vào|vô)\s+(?:ví\s+)?(.+)$/i);
+    if (!from && !to && pair && missing.includes("from") && missing.includes("to")) {
+      slot.from = cleanWalletName(pair[1]); slot.to = cleanWalletName(pair[2]); changed = true;
+    } else if (!from && !to) {
+      const one = known(t.replace(/^(?:ví\s+)/i, ""));
+      const gap = slotMissing(slot).find((m) => m === "from" || m === "to");
+      if (one && gap) { slot[gap] = one; changed = true; }
+    }
+  }
+  if (missing.includes("wallet")) {
+    const w = walletAfter(t, "vào|vô|từ|ở") ?? known(t.replace(/^(?:ví\s+)/i, ""));
+    if (w) { slot.wallet = w; changed = true; }
+  }
+  if (missing.includes("description") && !changed && /\p{L}{2,}/u.test(t) && !findAmount(t)) {
+    slot.description = t.replace(/^(?:là\s+)?(?:tiền\s+)?/i, "").trim();
+    changed = Boolean(slot.description);
+  }
+
+  if (!changed) { await delS(c, SLOT_KEY); return null; }
+  if (slotMissing(slot).length) return askSlot(c, slot);
+  await delS(c, SLOT_KEY);
+  const outcomes = await executeActions(c, [slotAction(slot)]);
+  return { outcomes, facts: outcomes.map((o) => o.fact).join("\n") };
+}
+
 /**
  * Main entry: try to manage from a user message.
  * Spend and other writes run immediately. Deletes still wait for confirm.
@@ -1142,6 +1306,9 @@ export async function executeActions(c: Ctx, actions: BotAction[]): Promise<Acti
 export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResult | null> {
   const t = text.trim();
   if (!t) return null;
+
+  const filled = await fillSlot(c, t);
+  if (filled) return filled;
 
   const pending = await loadPending(c);
   if (pending && (CONFIRM_RE.test(t) || CANCEL_RE.test(t))) {
@@ -1157,11 +1324,9 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResu
 
   const actions = await resolveActions(c, t);
   if (!actions.length) {
-    if (/chuyển|nạp|thêm\s+\d|rút\s+\d|trả\s*nợ|chi\s+\d/i.test(normalizeManageText(t))) {
-      const fact = "Em hiểu anh muốn thao tác tiền, nhưng chưa tách được đủ ví nguồn/đích hoặc số tiền. "
-        + "Thử rõ hơn giúp em, ví dụ: \"chuyển 100k từ tiền mặt sang ngân hàng\" hoặc \"trả nợ VTS 500k bằng tiền mặt\".";
-      return { outcomes: [{ status: "need_info", fact }], facts: fact };
-    }
+    // A money verb with a piece missing: keep what we got and ask only for the rest.
+    const slot = startSlot(normalizeManageText(t));
+    if (slot) return askSlot(c, slot);
     return null;
   }
 
@@ -1176,6 +1341,7 @@ export async function tryManageMessage(c: Ctx, text: string): Promise<ManageResu
     outcomes,
     facts: outcomes.map((o) => o.fact).join("\n"),
     needConfirm: needConfirm || undefined,
+    readonly: actions.every((a) => READONLY_TYPES.has(a.type)) || undefined,
   };
 }
 
@@ -1184,45 +1350,29 @@ export async function handleActionConfirmCallback(
   c: Ctx,
   act: "y" | "n",
   msg?: { chat_id: number; message_id: number },
+  answer: (toast: string) => Promise<void> = async () => {},
 ): Promise<string> {
-  const pending = await loadPending(c);
+  // Claim first: a second tap finds nothing instead of running the actions again.
+  const pending = await takePending(c);
   if (!pending?.actions?.length) {
-    if (msg) {
-      await tg(c, "editMessageText", undefined, {
-        chat_id: msg.chat_id,
-        message_id: msg.message_id,
-        text: "Không còn thao tác nào chờ xác nhận (hết hạn hoặc đã xử lý).",
-      }).catch(() => {});
-    }
-    return "Hết hạn";
+    await answer("Cái này em xử lý rồi nha");
+    await editCard(c, msg, "Cái này em xử lý rồi, hoặc đã quá hạn rồi anh.");
+    return "Đã xử lý";
   }
 
   if (act === "n") {
-    await clearPending(c);
-    const line = "Đã hủy, không ghi sổ.";
-    if (msg) {
-      await tg(c, "editMessageText", undefined, {
-        chat_id: msg.chat_id,
-        message_id: msg.message_id,
-        text: line,
-      }).catch(() => {});
-    }
+    await answer("Đã hủy");
+    await editCard(c, msg, await sayResult(c, "done", "Anh bảo hủy, em không ghi gì cả.", "Ừ, em hủy rồi, không ghi gì nha."));
     return "Đã hủy";
   }
 
-  await clearPending(c);
+  await answer("Em ghi đây");
   const parts: string[] = [];
   for (const a of pending.actions) {
     const r = await executeAction(c, markConfirmed(a));
     parts.push(r.fact);
   }
-  const line = parts.join("\n");
-  if (msg) {
-    await tg(c, "editMessageText", undefined, {
-      chat_id: msg.chat_id,
-      message_id: msg.message_id,
-      text: line.slice(0, 4000),
-    }).catch(() => {});
-  }
+  const fact = parts.join("\n");
+  await editCard(c, msg, await sayResult(c, "done", fact, fact));
   return "Đã xác nhận";
 }

@@ -1,13 +1,15 @@
-import { Ctx, delS, getS, setS } from "../config";
+import { Ctx, delS, getS, setS, takeS } from "../config";
 import { createExpenses } from "../life/expenses";
-import { EXPENSE_CATEGORIES, fmtVnd, normalizeCategory, parseVnd } from "../life/types";
-import { listWalletBalances, recordTransfer, resolveWallet } from "../life/wallets";
+import { EXPENSE_CATEGORIES, findAmount, fmtVnd, normalizeCategory, parseVnd } from "../life/types";
+import { listWalletBalances, matchWallet, recordTransfer, resolveWallet } from "../life/wallets";
 import { createNote, noteTitle } from "../notes";
-import { InlineKeyboard, sendTgText, tg } from "../telegram";
+import { editCard, InlineKeyboard, sendTgText } from "../telegram";
 import { now, randomToken } from "../utils";
-import { aiCommandReply } from "./chat";
+import { pendingActionSince } from "./actions";
+import { sayResult } from "./chat";
 import { modelFor } from "./models";
 import { aiParseNote } from "./parse";
+import { foldVn } from "./typo";
 import { cleanOcrOutput, ocrImage, verifyOcrText } from "./vision";
 
 const PENDING_PREFIX = "pending_receipt:";
@@ -30,6 +32,10 @@ export type ParsedReceipt = {
   txn_time?: string;
   /** Số dư sau giao dịch — không bao giờ dùng làm số tiền chi. */
   balance?: number | null;
+  /** Amount comes from a bank +/- line or a labeled total, or OCR and AI agree on it. */
+  sure?: boolean;
+  /** The owner corrected amount/direction by message: don't re-read them from the bank line. */
+  manual?: boolean;
 };
 
 /** Explicit request from caption — skip confirm and execute. */
@@ -38,6 +44,12 @@ export type CaptionIntent = "note" | "expense" | "both" | "analyze" | null;
 type PendingReceipt = ParsedReceipt & {
   exp: number;
   file_id: number | null;
+  /** When the card was shown (seconds). */
+  ts?: number;
+  /** Telegram message id of the card, so a correction can edit it in place. */
+  card_msg?: number;
+  /** "money": the note is already saved, the card only offers booking the money. */
+  only?: "money";
 };
 
 /** Placeholder / failed OCR from vision models (never save these as notes). */
@@ -89,16 +101,21 @@ export function captionIntent(caption: string): CaptionIntent {
  * Short reply that refers to the receipt already on screen
  * ("ghi tiền giúp anh với"), not a brand-new note or expense with its own amount.
  */
-export function receiptFollowUpIntent(text: string): "expense" | "note" | "both" | "skip" | null {
+export function receiptFollowUpIntent(text: string): "expense" | "note" | "both" | "skip" | "confirm" | null {
   const t = captionBody(text);
   if (!t || t.length > 160) return null;
-  if (/^(?:bỏ\s*qua|thôi|không\s*lưu|hủy|huỷ)[\s!.]*$/i.test(t)) return "skip";
-  if (/^(?:cả\s*hai|ghi\s*hết|lưu\s*hết)[\s!.]*$/i.test(t)) return "both";
-  if (/^(?:lưu\s*ghi\s*chú|ghi\s*chú)[\s!.]*$/i.test(t)) return "note";
-  if (/^(?:ghi\s*tiền|lưu\s*tiền|ghi\s*chi(?:\s*tiêu)?|lưu\s*chi|ghi\s*sổ|ghi\s*giao\s*dịch|ghi\s*(?:luôn|đi)|lưu\s*(?:luôn|đi)|ghi\s*giúp(?:\s+anh|\s+em|\s+a)?(?:\s+với)?)[\s!.]*$/i.test(t)) {
+  // Compare without diacritics so "ghi giùm", "ghi gium", "lưu đi" all land the same way.
+  const f = foldVn(t).replace(/[!.,?~]+/g, " ").replace(/\s+/g, " ").trim();
+  const tail = "(?:\\s+(?:di|luon|lien|giup|gium|ho|voi|nha|nhe|nhen|em|anh|a|cho|minh|nay|do))*";
+  const yes = "(?:(?:u+|uh|um+|ok|oke|okay|duoc(?:\\s+roi)?|co|vang|da|roi)\\s+)?";
+  if (new RegExp(`^${yes}(?:bo\\s+qua|thoi|khong\\s+(?:luu|ghi|can)|huy|khong|ko|k)${tail}$`).test(f)) return "skip";
+  if (new RegExp(`^${yes}(?:ca\\s+(?:hai|2)|ghi\\s+het|luu\\s+het)${tail}$`).test(f)) return "both";
+  if (new RegExp(`^${yes}(?:luu\\s+(?:lai\\s+)?)?ghi\\s+chu${tail}$`).test(f)) return "note";
+  if (new RegExp(`^${yes}(?:ghi|luu)(?:\\s+(?:tien|chi(?:\\s+tieu)?|so|giao\\s+dich|lai|vao|bill|khoan\\s+nay|cai\\s+nay))?${tail}$`).test(f)) {
     return "expense";
   }
-  if (/^ghi\s*tiền\b/i.test(t) && t.length < 80 && !/\d/.test(t)) return "expense";
+  if (/^ghi\s+tien\b/.test(f) && f.length < 80 && !/\d/.test(f)) return "expense";
+  if (/^(?:u+|uh|um+|ok|oke|okay|duoc(?:\s+roi)?|co|vang|da|dung\s+roi|chuan|xac\s+nhan|yes)(?:\s+(?:em|anh|a|nha|di))*$/.test(f)) return "confirm";
   return null;
 }
 
@@ -203,6 +220,7 @@ export function extractBankTxn(text: string): BankTxn | null {
 
 /** Overlay a parsed bank debit/credit onto a receipt. Số dư never becomes the booked amount. */
 export function applyBankTxn<T extends ParsedReceipt>(p: T): T {
+  if (p.manual) return p;
   const bank = extractBankTxn(`${p.ocr_text || ""}\n${p.raw || ""}\n${p.description || ""}`);
   if (!bank) return p;
   return {
@@ -218,6 +236,7 @@ export function applyBankTxn<T extends ParsedReceipt>(p: T): T {
     txn_date: bank.date || p.txn_date,
     txn_time: bank.time || p.txn_time,
     balance: bank.balance,
+    sure: true,
   };
 }
 
@@ -226,16 +245,25 @@ function stripBalanceFigures(text: string): string {
   return text.replace(/số\s*dư\s+(?![+-])(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:vnd|đ|d)?/gi, " ");
 }
 
-function extractAmountFromText(text: string): number | null {
+/**
+ * Amount on a bill / payment screen. `sure` is true for a bank +/- line or a labeled total;
+ * a "largest number on the page" guess is not sure and is never saved without asking.
+ */
+function extractAmountFromText(text: string): { value: number; sure: boolean } | null {
   const bank = extractBankTxn(text);
-  if (bank) return bank.amount;
+  if (bank) return { value: bank.amount, sure: true };
 
   const scan = stripBalanceFigures(text);
-  const labeled = scan.match(/(?:tổng\s*tiền|số\s*tiền|thanh\s*toán|amount|đã\s*trừ|thành\s*công)\s*[:：]?\s*([\d.,]+)\s*(?:đ|vnd|d)?/i);
+  const labeled = scan.match(/(?:tổng\s*(?:tiền|cộng|thanh\s*toán)|số\s*tiền|thanh\s*toán|amount|total|đã\s*trừ|thành\s*công)\s*[:：]?\s*([\d.,]+)\s*(?:đ|vnd|d)?/i);
   if (labeled) {
     const n = parseVnd(labeled[1] + "đ") ?? Number(labeled[1].replace(/[.,\s]/g, ""));
-    if (n > 0) return Math.round(n);
+    if (n > 0) return { value: Math.round(n), sure: true };
   }
+  const guess = largestAmount(scan);
+  return guess ? { value: guess, sure: false } : null;
+}
+
+function largestAmount(scan: string): number | null {
   const all = [...scan.matchAll(/(\d{1,3}(?:[.,]\d{3})+|\d{4,})\s*(?:đ|vnd|d)\b/gi)];
   let best = 0;
   for (const m of all) {
@@ -286,7 +314,8 @@ async function classifyOcrText(c: Ctx, ocr: string, caption: string): Promise<Pa
   const walletNames = wallets.map((w) => w.name).join(", ") || "Tiền mặt, MoMo, Chuyển khoản";
   const cats = EXPENSE_CATEGORIES.join(", ");
   const intent = captionIntent(caption);
-  const amountHint = extractAmountFromText(ocr);
+  const hint = extractAmountFromText(ocr);
+  const amountHint = hint?.value ?? null;
   const payment = looksLikePayment(ocr);
 
   const base: ParsedReceipt = {
@@ -300,6 +329,7 @@ async function classifyOcrText(c: Ctx, ocr: string, caption: string): Promise<Pa
             ? "note"
             : "unknown",
     amount: amountHint,
+    sure: Boolean(hint?.sure),
     description: firstTitleLine(ocr),
     category: guessBillCategory(ocr, ""),
     wallet: guessWallet(ocr),
@@ -369,6 +399,8 @@ async function classifyOcrText(c: Ctx, ocr: string, caption: string): Promise<Pa
     return {
       kind: finalKind,
       amount,
+      // A labeled total stays sure only if the AI kept it; a page-wide guess becomes sure when the AI agrees.
+      sure: Boolean(amount && hint && amount === hint.value),
       description: String(j.description ?? "").trim().slice(0, 200) || firstTitleLine(ocr),
       category,
       wallet: String(j.wallet ?? "").trim().slice(0, 80) || base.wallet,
@@ -437,7 +469,10 @@ export async function parseReceiptImage(
 }
 
 async function savePending(c: Ctx, id: string, data: PendingReceipt) {
-  await setS(c, PENDING_PREFIX + id, JSON.stringify(data));
+  // Expired cards would otherwise pile up in settings forever.
+  await c.env.DB.prepare("DELETE FROM settings WHERE key LIKE ? AND json_valid(value) AND json_extract(value,'$.exp') < ?")
+    .bind(PENDING_PREFIX + "%", now()).run().catch((e) => console.error("prune pending", e));
+  await setS(c, PENDING_PREFIX + id, JSON.stringify({ ...data, ts: data.ts ?? now() }));
   await setS(c, LATEST_KEY, id);
 }
 
@@ -456,14 +491,30 @@ async function loadPending(c: Ctx, id: string): Promise<PendingReceipt | null> {
   }
 }
 
-async function clearPending(c: Ctx, id: string) {
-  await delS(c, PENDING_PREFIX + id);
+/** Claim a card atomically: of two taps (or a tap and an "ok"), only one gets it and writes. */
+async function takePending(c: Ctx, id: string): Promise<PendingReceipt | null> {
+  const raw = await takeS(c, PENDING_PREFIX + id);
   if ((c.s[LATEST_KEY] ?? "") === id) await delS(c, LATEST_KEY);
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as PendingReceipt;
+    return p && p.exp >= now() ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Put a claimed card back when saving failed, so the user can try again. */
+async function restorePending(c: Ctx, id: string, p: PendingReceipt) {
+  await setS(c, PENDING_PREFIX + id, JSON.stringify(p));
+  await setS(c, LATEST_KEY, id);
 }
 
 async function clearLatestPending(c: Ctx) {
   const id = (c.s[LATEST_KEY] ?? "").trim();
-  if (id) await clearPending(c, id);
+  if (!id) return;
+  await delS(c, PENDING_PREFIX + id);
+  await delS(c, LATEST_KEY);
 }
 
 async function loadLatestPending(c: Ctx): Promise<(PendingReceipt & { id: string }) | null> {
@@ -477,40 +528,64 @@ async function loadLatestPending(c: Ctx): Promise<(PendingReceipt & { id: string
   return { ...p, id };
 }
 
-function summaryLines(p: ParsedReceipt): string {
-  const head =
-    p.kind === "note" ? "Em đọc được nội dung ghi chú/tài liệu:"
-    : p.kind === "topup" ? "Phân tích giao dịch nạp tiền:"
-    : p.kind === "transfer" ? "Phân tích chuyển khoản:"
-    : p.kind === "mixed" ? "Phân tích giao dịch + nội dung chữ:"
-    : "Phân tích giao dịch:";
+/** When the newest image card was shown (seconds), or 0 when none is waiting. */
+export async function pendingReceiptSince(c: Ctx): Promise<number> {
+  const p = await loadLatestPending(c);
+  return p ? p.ts ?? p.exp - PENDING_TTL_SEC : 0;
+}
 
-  const lines = [head];
+function walletLabel(c: Ctx, p: ParsedReceipt): string {
+  return p.wallet?.trim() || getS(c, "life_default_wallet").trim() || "Tiền mặt";
+}
+
+/** Compact detail block of a card. */
+function cardDetails(c: Ctx, p: ParsedReceipt): string {
+  const lines: string[] = [];
   if (p.amount) {
     const sign = p.flow === "out" ? "-" : p.flow === "in" ? "+" : "";
-    lines.push(`• Số tiền: ${sign}${fmtVnd(p.amount)}`);
+    const what = p.flow === "in" ? "tiền vào" : p.category || "Khác";
+    lines.push(`${sign}${fmtVnd(p.amount)} · ${what} · ví ${walletLabel(c, p)}`);
   }
-  if (p.balance) lines.push(`• Số dư còn lại: ${fmtVnd(p.balance)} (không ghi sổ)`);
-  if (p.description) lines.push(`• Mô tả: ${p.description}`);
-  if (p.merchant) lines.push(`• Đơn vị: ${p.merchant}`);
-  if (p.amount && p.category) lines.push(`• Danh mục: ${p.category}`);
-  if (p.wallet) lines.push(`• Ví: ${p.wallet}`);
+  const label = [p.description, p.merchant && p.merchant !== p.description ? p.merchant : ""].filter(Boolean).join(" · ");
+  if (label) lines.push(label);
+  if (p.txn_date) lines.push(`${p.txn_date}${p.txn_time ? " " + p.txn_time : ""}`);
   if (p.ocr_text && (p.kind === "note" || p.kind === "mixed" || !p.amount)) {
-    const preview = p.ocr_text.replace(/\s+/g, " ").slice(0, 280);
-    lines.push(`• Nội dung: ${preview}${p.ocr_text.length > 280 ? "…" : ""}`);
+    const preview = p.ocr_text.replace(/\s+/g, " ").slice(0, 220);
+    lines.push(`"${preview}${p.ocr_text.length > 220 ? "…" : ""}"`);
   }
   return lines.join("\n");
+}
+
+function cardText(c: Ctx, p: ParsedReceipt, lead: string): string {
+  return `${lead}\n\n${cardDetails(c, p)}\n\nSai chỗ nào anh cứ nhắn em sửa nha.`;
+}
+
+/** What the card says, for the AI to turn into one opening line. */
+function cardFacts(c: Ctx, p: ParsedReceipt): string {
+  const parts: string[] = [];
+  if (p.amount) {
+    parts.push(`${p.flow === "in" ? "Khoản tiền vào" : "Khoản chi"} ${fmtVnd(p.amount)}`
+      + (p.description ? ` (${p.description})` : "") + `, ví ${walletLabel(c, p)}.`);
+    if (!p.sure) parts.push("Số tiền này em đọc chưa chắc, nhờ anh xem lại.");
+  }
+  if (hasUsableNote(p) && (p.kind === "note" || p.kind === "mixed" || !p.amount)) parts.push("Ảnh có nội dung chữ có thể lưu thành ghi chú.");
+  return parts.join(" ");
 }
 
 function hasUsableNote(p: ParsedReceipt): boolean {
   return !isBadOcr(p.ocr_text) && p.ocr_text.trim().length >= 12;
 }
 
-function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
+function buildKeyboard(id: string, p: PendingReceipt | ParsedReceipt): InlineKeyboard {
   const money = Boolean(p.amount && p.amount > 0);
   const noteable = hasUsableNote(p);
-
   const spendLabel = p.flow === "in" ? "Ghi tiền vào" : "Ghi chi tiêu";
+  if ((p as PendingReceipt).only === "money") {
+    return [[
+      { text: `${spendLabel} luôn`, callback_data: `rx:y:${id}` },
+      { text: "Thôi", callback_data: `rx:n:${id}` },
+    ]];
+  }
   if (money && noteable) {
     return [
       [
@@ -528,7 +603,7 @@ function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
       { text: spendLabel, callback_data: `rx:y:${id}` },
       { text: "Bỏ qua", callback_data: `rx:n:${id}` },
     ]];
-    if (/hóa đơn|điện|nước|học/i.test(p.category + p.description + p.merchant)) {
+    if (p.flow !== "in" && p.category !== "Hóa đơn" && /hóa đơn|điện|nước|học/i.test(p.category + p.description + p.merchant)) {
       rows.push([{ text: "Ghi (Hóa đơn)", callback_data: `rx:b:${id}` }]);
     }
     return rows;
@@ -539,9 +614,17 @@ function buildKeyboard(id: string, p: ParsedReceipt): InlineKeyboard {
   ]];
 }
 
+/** Show (or refresh) the confirm card for a parsed image. */
+async function showCard(c: Ctx, owner: string, p: PendingReceipt, lead: string) {
+  const id = randomToken(8);
+  await savePending(c, id, p);
+  const sent = await sendTgText(c, owner, cardText(c, p, lead), "ai", buildKeyboard(id, p));
+  if (sent.tg_message_id) await setS(c, PENDING_PREFIX + id, JSON.stringify({ ...p, ts: p.ts ?? now(), card_msg: sent.tg_message_id }));
+}
+
 async function saveAsNote(c: Ctx, pending: PendingReceipt | ParsedReceipt & { file_id: number | null }): Promise<string> {
   const body = (pending.ocr_text || "").trim();
-  if (isBadOcr(body)) throw new Error("Chưa đọc được chữ trong ảnh để lưu ghi chú");
+  if (isBadOcr(body)) throw new Error("Em chưa đọc được chữ trong ảnh nên chưa lưu ghi chú được anh ạ.");
   const parsed = await aiParseNote(c, body);
   const firstLine = firstTitleLine(body);
   let title = (parsed.title && !isBadOcr(parsed.title) ? parsed.title : "")
@@ -554,17 +637,22 @@ async function saveAsNote(c: Ctx, pending: PendingReceipt | ParsedReceipt & { fi
     color: parsed.color,
     pinned: parsed.pinned,
   });
-  return `Đã lưu ghi chú #${n.id}: ${noteTitle(n.title, n.body)}` + (n.kind === "checklist" ? " (checklist)" : "") + ".";
+  return `Lưu vào ghi chú "${noteTitle(n.title, n.body)}"` + (n.kind === "checklist" ? " (dạng checklist)" : "") + " rồi nha.";
+}
+
+function whenText(p: ParsedReceipt): string {
+  return p.txn_date ? `, lúc ${p.txn_date}${p.txn_time ? " " + p.txn_time : ""}` : "";
 }
 
 async function saveAsTopup(
   c: Ctx,
   pending: PendingReceipt | ParsedReceipt & { file_id: number | null },
 ): Promise<string> {
-  if (!(pending.amount && pending.amount > 0)) throw new Error("Chưa đọc được số tiền để ghi nhận");
-  if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt");
+  if (!(pending.amount && pending.amount > 0)) throw new Error("Em chưa đọc được số tiền nên chưa ghi được anh ạ.");
+  if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt nên em chưa ghi được.");
   const hinted = pending.wallet?.trim();
-  const w = await resolveWallet(c, hinted || "vcb", { create: Boolean(hinted) });
+  // No wallet named → the owner's default wallet, never a guessed bank.
+  const w = await resolveWallet(c, hinted || undefined, { create: Boolean(hinted) });
   const desc = pending.description || pending.merchant || "Tiền vào";
   const { wallets } = await recordTransfer(c, {
     date: pending.txn_date || undefined,
@@ -573,10 +661,9 @@ async function saveAsTopup(
     note: [desc, pending.note].filter(Boolean).join(" · ").slice(0, 200),
   });
   const bal = wallets.find((x) => x.id === w.id);
-  const when = pending.txn_date ? ` lúc ${pending.txn_date}${pending.txn_time ? " " + pending.txn_time : ""}` : "";
-  return `Đã nạp ${fmtVnd(pending.amount)} vào ví ${w.name}: ${desc}${when}.`
-    + (w.created ? ` Đã tạo ví mới "${w.name}" (0đ).` : "")
-    + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "");
+  return `Ghi rồi nha: tiền vào ${fmtVnd(pending.amount)} (${desc}), ví ${w.name}${whenText(pending)}.`
+    + (w.created ? ` Em tạo luôn ví mới "${w.name}".` : "")
+    + (bal ? ` Số dư ví ${w.name} còn ${fmtVnd(bal.current_balance)}.` : "");
 }
 
 async function saveAsExpense(
@@ -586,11 +673,11 @@ async function saveAsExpense(
 ): Promise<string> {
   const pending = applyBankTxn(raw);
   if (pending.flow === "in") return saveAsTopup(c, pending);
-  if (!(pending.amount && pending.amount > 0)) throw new Error("Chưa đọc được số tiền để ghi chi");
-  if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt");
+  if (!(pending.amount && pending.amount > 0)) throw new Error("Em chưa đọc được số tiền nên chưa ghi được anh ạ.");
+  if (getS(c, "life_enabled") !== "1") throw new Error("Sổ chi tiêu đang tắt nên em chưa ghi được.");
   const category = categoryOverride || pending.category;
   const hinted = pending.wallet?.trim();
-  const w = await resolveWallet(c, hinted || "momo", { create: Boolean(hinted) });
+  const w = await resolveWallet(c, hinted || undefined, { create: Boolean(hinted) });
   const desc = pending.description || pending.merchant || "Chi tiêu từ ảnh";
   const [created] = await createExpenses(c, [{
     amount: pending.amount,
@@ -605,18 +692,18 @@ async function saveAsExpense(
     time: pending.txn_time || undefined,
   }]);
   const bal = (await listWalletBalances(c)).find((x) => x.id === w.id);
-  const when = pending.txn_date ? ` lúc ${pending.txn_date}${pending.txn_time ? " " + pending.txn_time : ""}` : "";
-  const acct = pending.balance ? ` Số dư TK sau GD: ${fmtVnd(pending.balance)}.` : "";
-  return `Đã ghi ${created?.code ?? "chi tiêu"}: ${desc} ${fmtVnd(pending.amount)} `
-    + `(${category}) từ ví ${w.name}${when}.`
-    + (w.created ? ` Đã tạo ví mới "${w.name}" (0đ).` : "")
-    + (bal ? ` Số dư ${w.name}: ${fmtVnd(bal.current_balance)}.` : "")
-    + acct;
+  return `Ghi rồi nha: ${desc} ${fmtVnd(pending.amount)} (${category}), ví ${w.name}${whenText(pending)}.`
+    + (created?.code ? ` Mã ${created.code}.` : "")
+    + (w.created ? ` Em tạo luôn ví mới "${w.name}".` : "")
+    + (bal ? ` Số dư ví ${w.name} còn ${fmtVnd(bal.current_balance)}.` : "");
 }
 
 /**
- * Analyze image. If caption already states intent → execute immediately (no confirm).
- * Always analyzes transactions when payment text is present.
+ * Analyze an image.
+ * - Caption "ghi chú": save the note; money in the image is only offered with a button.
+ * - Caption "ghi" / "ghi chi" / "lưu bill": book the money right away when the amount is sure,
+ *   otherwise show the card. Nothing to book → save as a note.
+ * - Analyze or no caption: show the card.
  */
 export async function handleReceiptImage(
   c: Ctx,
@@ -646,7 +733,7 @@ export async function handleReceiptImage(
       await sendTgText(
         c,
         owner,
-        "Em chưa đọc được chữ trong ảnh. Anh gửi lại ảnh rõ chữ hơn (PNG/screenshot nét) hoặc gõ nội dung giúp em nhé.",
+        "Em chưa đọc ra chữ trong ảnh này anh ơi. Anh chụp lại rõ hơn, hoặc gõ nội dung giúp em nha.",
         "system",
       );
       return true;
@@ -654,105 +741,71 @@ export async function handleReceiptImage(
     return false;
   }
 
-  if (!money && noteable) parsed = { ...parsed, kind: "note" };
-  if (intent === "note" && noteable && money && parsed.flow !== "out") parsed = { ...parsed, kind: "mixed" };
-  if (intent === "expense" && money && parsed.flow === "in") parsed = { ...parsed, kind: "topup" };
-  if (intent === "expense" && money && parsed.flow !== "in") parsed = { ...parsed, kind: "expense" };
-  if (intent === "both") parsed = { ...parsed, kind: money && noteable ? "mixed" : money ? "expense" : "note" };
+  if (!money) parsed = { ...parsed, kind: "note" };
+  else if (noteable && parsed.kind === "note") parsed = { ...parsed, kind: "mixed" };
+  const base: PendingReceipt = { ...parsed, file_id: fileId, exp: now() + PENDING_TTL_SEC };
 
-  const pendingBase = { ...parsed, file_id: fileId };
-
-  // Caption already states what to do → execute, no confirm buttons.
-  if (intent === "note" || intent === "expense" || intent === "both") {
-    try {
-      const parts: string[] = [];
-      // Always include transaction analysis in the reply when money was found
-      if (money) parts.push(summaryLines({ ...parsed, kind: parsed.kind === "note" ? "expense" : parsed.kind }));
-
-      const hasAmount = Boolean(parsed.amount && parsed.amount > 0);
-      if ((intent === "expense" || intent === "both") && hasAmount) {
-        parts.push(await saveAsExpense(c, pendingBase));
-      } else if (hasAmount && intent === "note" && parsed.flow !== "out") {
-        // User asked note only — still report the analyzed transaction, don't auto-write money
-        parts.push("(Chưa ghi sổ chi tiêu — anh bảo ghi chú. Nói \"ghi chi\" nếu muốn lưu giao dịch.)");
-      } else if (hasAmount && intent === "note" && parsed.flow === "out") {
-        // Bank debit is chi tiêu, even when the only button used to be "Lưu ghi chú".
-        parts.push(await saveAsExpense(c, pendingBase));
+  try {
+    // "ghi chú": the note is what was asked for. Money is offered, never booked on its own.
+    if (intent === "note" && noteable) {
+      const saved = await saveAsNote(c, base);
+      if (money) {
+        const lead = await sayResult(
+          c,
+          "ask",
+          `${saved}\nTrong ảnh còn ${parsed.flow === "in" ? "khoản tiền vào" : "khoản chi"} ${fmtVnd(parsed.amount!)}`
+            + `${parsed.description ? ` (${parsed.description})` : ""} em chưa ghi sổ. Hỏi anh có muốn ghi luôn không.`,
+          `${saved} Trong ảnh còn khoản ${fmtVnd(parsed.amount!)}, anh muốn em ghi sổ luôn không?`,
+        );
+        await showCard(c, owner, { ...base, only: "money" }, lead);
+      } else {
+        await clearLatestPending(c);
+        await sendTgText(c, owner, await sayResult(c, "done", saved, saved), "ai");
       }
-
-      if (intent === "both" && noteable) {
-        parts.push(await saveAsNote(c, pendingBase));
-      } else if (intent === "note" && noteable && parsed.flow !== "out") {
-        parts.push(await saveAsNote(c, pendingBase));
-      } else if (intent === "expense" && !hasAmount && noteable) {
-        if (/số\s*dư/i.test(parsed.ocr_text)) {
-          await clearLatestPending(c);
-          await sendTgText(
-            c,
-            owner,
-            "Em thấy số dư tài khoản nhưng chưa thấy số tiền giao dịch (dòng có dấu + hoặc -). Số dư không được ghi thành chi tiêu. Anh gửi giúp ảnh có dòng trừ hoặc cộng tiền.",
-            "system",
-          );
-          return true;
-        }
-        // Asked expense but no amount — fall through to confirm UI below
-        throw new Error("__need_confirm__");
-      }
-
-      const fact = parts.join("\n");
-      const reply = await aiCommandReply(
-        c,
-        "Anh đã nêu rõ yêu cầu kèm ảnh. Em đã OCR + AI kiểm tra và thực hiện luôn (không hỏi xác nhận lại). Kết quả thật:\n"
-          + fact
-          + "\nBáo ngắn gọn đúng giọng Reze.",
-        fact,
-      );
-      await clearLatestPending(c);
-      await sendTgText(c, owner, reply, "ai");
       return true;
-    } catch (e) {
-      if ((e as Error).message !== "__need_confirm__") {
-        console.error("receipt auto", e);
-        await sendTgText(c, owner, (e as Error).message || "Lỗi xử lý ảnh", "system");
+    }
+
+    const wantMoney = intent === "expense" || intent === "both";
+    if (wantMoney && money && parsed.sure) {
+      const parts = [await saveAsExpense(c, base)];
+      if (intent === "both" && noteable) parts.push(await saveAsNote(c, base));
+      const fact = parts.join("\n");
+      await clearLatestPending(c);
+      await sendTgText(c, owner, await sayResult(c, "done", fact, fact), "ai");
+      return true;
+    }
+
+    if (wantMoney && !money && noteable) {
+      if (intent === "expense" && /số\s*dư/i.test(parsed.ocr_text)) {
+        await clearLatestPending(c);
+        await sendTgText(
+          c,
+          owner,
+          "Em chỉ thấy số dư tài khoản, chưa thấy dòng trừ hay cộng tiền nên chưa ghi được. Anh gửi giúp em ảnh có dòng đó nha.",
+          "system",
+        );
         return true;
       }
-      // fall through to confirm UI
+      // Nothing to book: keep what the image says as a note.
+      const saved = await saveAsNote(c, base);
+      const fact = `Ảnh không có số tiền nào để ghi sổ. ${saved}`;
+      await clearLatestPending(c);
+      await sendTgText(c, owner, await sayResult(c, "done", fact, `Ảnh này không có số tiền nên em ${saved.charAt(0).toLowerCase()}${saved.slice(1)}`), "ai");
+      return true;
     }
-  }
-
-  // analyze intent or no caption: show analysis; confirm only when writing
-  if (intent === "analyze") {
-    const fact = summaryLines(parsed)
-      + (money || noteable ? "\nAnh chọn nút bên dưới nếu muốn lưu — hoặc bỏ qua." : "");
-    const reply = await aiCommandReply(
-      c,
-      "Anh nhờ phân tích ảnh. Em đã OCR + AI kiểm tra lại. Báo đúng fact sau, hỏi ngắn nếu muốn lưu:\n" + summaryLines(parsed),
-      fact,
-    );
-    if (money || noteable) {
-      const id = randomToken(8);
-      await savePending(c, id, { ...parsed, exp: now() + PENDING_TTL_SEC, file_id: fileId });
-      await sendTgText(c, owner, reply, "ai", buildKeyboard(id, parsed));
-    } else {
-      await sendTgText(c, owner, reply, "ai");
-    }
+  } catch (e) {
+    console.error("receipt auto", e);
+    await sendTgText(c, owner, (e as Error).message || "Em xử lý ảnh bị lỗi rồi, anh gửi lại giúp em nha.", "system");
     return true;
   }
 
-  // No explicit write intent → analyze + confirm before write
-  const id = randomToken(8);
-  await savePending(c, id, { ...parsed, exp: now() + PENDING_TTL_SEC, file_id: fileId });
-
-  const fact = summaryLines(parsed) + "\nAnh chọn thao tác bên dưới giúp em nhé.";
-  const reply = await aiCommandReply(
-    c,
-    "Anh gửi ảnh không kèm yêu cầu ghi rõ. Em đã OCR + AI kiểm tra và phân tích giao dịch/ghi chú:\n"
-      + summaryLines(parsed)
-      + "\nHỏi ngắn muốn ghi chi tiêu / lưu ghi chú / cả hai / bỏ qua — có nút bên dưới.",
-    fact,
-  );
-
-  await sendTgText(c, owner, reply, "ai", buildKeyboard(id, parsed));
+  // Analyze, no caption, or an amount that is not sure: show the card and wait.
+  const facts = cardFacts(c, parsed);
+  const fallback = !money ? "Em đọc được nội dung này, anh muốn lưu thành ghi chú không?"
+    : parsed.sure ? "Em đọc được giao dịch này nè, anh muốn ghi sổ không?"
+    : "Em đọc được giao dịch này nhưng số tiền chưa chắc lắm, anh xem lại giúp em nha.";
+  const lead = await sayResult(c, "ask", facts, fallback);
+  await showCard(c, owner, base, lead);
   return true;
 }
 
@@ -762,61 +815,46 @@ export async function handleReceiptCallback(
   act: string,
   id: string,
   msg?: { chat_id: number; message_id: number },
+  answer: (toast: string) => Promise<void> = async () => {},
 ): Promise<string> {
-  const pending = await loadPending(c, id);
+  const pending = await takePending(c, id);
   if (!pending) {
-    if (msg) {
-      await tg(c, "editMessageText", undefined, {
-        chat_id: msg.chat_id,
-        message_id: msg.message_id,
-        text: "Giao dịch này đã hết hạn hoặc đã xử lý.",
-      }).catch(() => {});
-    }
-    return "Hết hạn";
+    await answer("Cái này em xử lý rồi nha");
+    await editCard(c, msg, "Cái này em xử lý rồi, hoặc thẻ đã quá hạn rồi anh.");
+    return "Đã xử lý";
   }
 
   if (act === "n") {
-    await clearPending(c, id);
-    const line = "Đã bỏ qua, không lưu.";
-    if (msg) await tg(c, "editMessageText", undefined, { chat_id: msg.chat_id, message_id: msg.message_id, text: line }).catch(() => {});
+    await answer("Đã bỏ qua");
+    await editCard(c, msg, await sayResult(c, "done", "Anh bảo bỏ qua ảnh này, em không lưu gì.", "Ừ, em bỏ qua, không lưu gì nha."));
     return "Đã bỏ qua";
   }
+  if (!["y", "b", "o", "a"].includes(act)) {
+    await restorePending(c, id, pending);
+    return "Không hợp lệ";
+  }
 
+  await answer(act === "o" ? "Em lưu ghi chú đây" : "Em ghi đây");
   try {
     const fixed = applyBankTxn(pending);
     const parts: string[] = [];
-    if (act === "y" || act === "b" || act === "a") {
-      parts.push(await saveAsExpense(c, fixed, act === "b" ? "Hóa đơn" : undefined));
-    }
-    if (act === "o" || act === "a") {
-      parts.push(await saveAsNote(c, fixed));
-    }
-    if (!parts.length) return "Không hợp lệ";
-
-    await clearPending(c, id);
-    const line = parts.join("\n");
-    if (msg) await tg(c, "editMessageText", undefined, { chat_id: msg.chat_id, message_id: msg.message_id, text: line.slice(0, 4000) }).catch(() => {});
-    return act === "o" ? "Đã lưu ghi chú" : act === "a" ? "Đã ghi cả hai" : "Đã ghi sổ";
+    if (act === "y" || act === "b" || act === "a") parts.push(await saveAsExpense(c, fixed, act === "b" ? "Hóa đơn" : undefined));
+    if (act === "o" || act === "a") parts.push(await saveAsNote(c, fixed));
+    const fact = parts.join("\n");
+    await editCard(c, msg, await sayResult(c, "done", fact, fact));
+    return "Xong";
   } catch (e) {
     console.error("receipt confirm", e);
-    return (e as Error).message || "Lỗi lưu";
+    await restorePending(c, id, pending);
+    const why = (e as Error).message || "Em lưu bị lỗi rồi, anh thử bấm lại nha.";
+    if (msg) await sendTgText(c, String(msg.chat_id), why, "system").catch(() => {});
+    return "Chưa lưu được";
   }
 }
 
-async function replySaved(c: Ctx, owner: string, fact: string) {
-  const reply = await aiCommandReply(
-    c,
-    "Anh vừa bảo ghi, không cần hỏi lại. Em đã ghi sổ. Kết quả thật:\n"
-      + fact
-      + "\nBáo ngắn gọn đúng giọng Reze. Không hỏi xác nhận và không nhắc nút.",
-    fact,
-  );
-  await sendTgText(c, owner, reply, "ai");
-}
-
 /**
- * Text after a receipt ("ghi tiền giúp anh với") or a reply to a bank SMS.
- * Saves immediately. Does not ask for a button.
+ * Text after a card ("ghi giùm em", "ok", "thôi") or a reply to a bank SMS.
+ * Saves right away; the card is claimed first so it can't be saved twice.
  */
 export async function handleReceiptFollowUp(
   c: Ctx,
@@ -827,42 +865,52 @@ export async function handleReceiptFollowUp(
   const act = receiptFollowUpIntent(text);
   if (!act) return false;
 
-  const pending = await loadLatestPending(c);
-  if (pending) {
+  const latest = await loadLatestPending(c);
+  if (latest) {
+    // A bare "ok" / "thôi" belongs to whichever question was asked last.
+    if ((act === "confirm" || act === "skip") && (await pendingActionSince(c)) > (latest.ts ?? 0)) return false;
+    const pending = await takePending(c, latest.id);
+    if (!pending) return false;
+    const card = pending.card_msg ? { chat_id: owner, message_id: pending.card_msg } : undefined;
+
     if (act === "skip") {
-      await clearPending(c, pending.id);
-      await sendTgText(c, owner, "Đã bỏ qua, không lưu.", "system");
+      await editCard(c, card, "Đã bỏ qua, không lưu.");
+      await sendTgText(c, owner, await sayResult(c, "done", "Anh bảo bỏ qua ảnh vừa rồi, em không lưu gì.", "Ừ, em bỏ qua, không lưu gì nha."), "ai");
       return true;
     }
+
     const fixed = applyBankTxn(pending);
+    const hasAmount = Boolean(fixed.amount && fixed.amount > 0);
+    const want =
+      act === "confirm" ? (hasAmount ? "expense" : "note")
+      : act === "note" && pending.only === "money" ? "expense"
+      : act;
     try {
       const parts: string[] = [];
-      const hasAmount = Boolean(fixed.amount && fixed.amount > 0);
-      const wantMoney = act === "expense" || act === "both" || (act === "note" && fixed.flow === "out");
-      if (wantMoney && hasAmount) parts.push(await saveAsExpense(c, fixed));
-      else if ((act === "expense" || act === "both") && !hasAmount) {
-        await sendTgText(
-          c,
-          owner,
-          "Em chưa tách được số tiền giao dịch (dòng có dấu + hoặc -). Số dư tài khoản không được ghi thành chi tiêu.",
-          "system",
-        );
+      if ((want === "expense" || want === "both") && !hasAmount) {
+        await restorePending(c, latest.id, pending);
+        await sendTgText(c, owner, "Em chưa tách được số tiền trong ảnh này. Anh nhắn số tiền (ví dụ 45k) là em sửa vào thẻ rồi ghi nha.", "system");
         return true;
       }
-      if (act === "both" && hasUsableNote(fixed)) parts.push(await saveAsNote(c, fixed));
-      else if (act === "note" && fixed.flow !== "out" && hasUsableNote(fixed)) parts.push(await saveAsNote(c, fixed));
-      if (!parts.length) return false;
-      await clearPending(c, pending.id);
-      await replySaved(c, owner, parts.join("\n"));
+      if (want === "expense" || want === "both") parts.push(await saveAsExpense(c, fixed));
+      if ((want === "note" || want === "both") && pending.only !== "money" && hasUsableNote(fixed)) parts.push(await saveAsNote(c, fixed));
+      if (!parts.length) {
+        await restorePending(c, latest.id, pending);
+        return false;
+      }
+      const fact = parts.join("\n");
+      await editCard(c, card, fact);
+      await sendTgText(c, owner, await sayResult(c, "done", fact, fact), "ai");
       return true;
     } catch (e) {
       console.error("receipt follow", e);
-      await sendTgText(c, owner, (e as Error).message || "Lỗi ghi sổ", "system");
+      await restorePending(c, latest.id, pending);
+      await sendTgText(c, owner, (e as Error).message || "Em ghi bị lỗi rồi, anh thử lại giúp em nha.", "system");
       return true;
     }
   }
 
-  if (act === "skip" || act === "note") return false;
+  if (act !== "expense" && act !== "both") return false;
   const bank = quoted ? extractBankTxn(quoted) : null;
   if (!bank) return false;
   try {
@@ -882,11 +930,105 @@ export async function handleReceiptFollowUp(
       balance: bank.balance,
     });
     const fact = await saveAsExpense(c, { ...synthetic, file_id: null });
-    await replySaved(c, owner, fact);
+    await sendTgText(c, owner, await sayResult(c, "done", fact, fact), "ai");
     return true;
   } catch (e) {
     console.error("receipt reply", e);
-    await sendTgText(c, owner, (e as Error).message || "Lỗi ghi sổ", "system");
+    await sendTgText(c, owner, (e as Error).message || "Em ghi bị lỗi rồi, anh thử lại giúp em nha.", "system");
     return true;
   }
+}
+
+export type ReceiptEdit = {
+  amount?: number;
+  wallet?: string;
+  category?: string;
+  description?: string;
+  flow?: "in" | "out";
+};
+
+const EDIT_LEAD = /^(?:sửa|sua|đổi|doi|chỉnh|chinh)(?:\s+(?:lại|lai))?\s+/i;
+const EDIT_TAIL = /(?:\s+(?:nha|nhé|nhe|em|anh|ạ|a|đi|di|giúp|giup|giùm|gium|với|voi))+[\s!.]*$/i;
+
+/**
+ * Read a short correction for the open card: "50k", "sửa thành 120k", "ví tiền mặt",
+ * "trả bằng momo", "danh mục ăn uống", "mô tả phở bò", "tiền vào". Returns null when it is not one.
+ * `walletNames` lets a bare wallet name ("momo") count.
+ */
+export function parseReceiptEdit(text: string, walletNames: string[] = []): ReceiptEdit | null {
+  const t = text.trim().replace(EDIT_TAIL, "").replace(EDIT_LEAD, "").trim();
+  if (!t || t.length > 60) return null;
+  const f = foldVn(t);
+
+  if (/^(?:(?:day\s+)?la\s+)?(?:tien\s+vao|nhan\s+tien|duoc\s+chuyen)$/.test(f)) return { flow: "in" };
+  if (/^(?:(?:day\s+)?la\s+)?(?:chi(?:\s+tieu)?|tien\s+ra)$/.test(f)) return { flow: "out" };
+
+  const amt = t.match(/^(?:(?:số\s*tiền|so\s*tien|tiền|tien)\s+)?(?:(?:thành|thanh|là|la)\s+)?(.+)$/i);
+  if (amt) {
+    const found = findAmount(amt[1], { bareMeansK: true });
+    if (found && !amt[1].replace(found.token, "").trim()) return { amount: found.value };
+  }
+
+  const cat = t.match(/^(?:danh\s*mục|danh\s*muc|mục|muc|loại|loai)\s+(?:(?:là|la|thành|thanh)\s+)?(.+)$/i);
+  if (cat) return { category: normalizeCategory(cat[1]) };
+
+  const desc = t.match(/^(?:mô\s*tả|mo\s*ta|nội\s*dung|noi\s*dung)\s*[:：]?\s*(?:(?:là|la)\s+)?(.+)$/i);
+  if (desc) return { description: desc[1].trim().slice(0, 200) };
+
+  const wal = t.match(/^(?:(?:trả|tra|thanh\s*toán|thanh\s*toan)\s+)?(?:bằng|bang|từ|tu|qua)?\s*(?:ví|vi)\s+(.+)$|^(?:trả|tra|thanh\s*toán|thanh\s*toan)?\s*(?:bằng|bang)\s+(?:ví\s+|vi\s+)?(.+)$/i);
+  if (wal) return { wallet: (wal[1] ?? wal[2]).trim() };
+  const bare = walletNames.find((n) => foldVn(n) === f);
+  if (bare) return { wallet: bare };
+  return null;
+}
+
+/** A correction message while a card is open: update the card in place and keep waiting for the tap. */
+export async function handleReceiptEdit(c: Ctx, owner: string, text: string): Promise<boolean> {
+  const latest = await loadLatestPending(c);
+  if (!latest) return false;
+  const wallets = await listWalletBalances(c).catch(() => []);
+  const edit = parseReceiptEdit(text, wallets.map((w) => w.name));
+  if (!edit) return false;
+
+  const { id, ...pending } = latest;
+  const next: PendingReceipt = { ...pending, exp: now() + PENDING_TTL_SEC };
+  const said: string[] = [];
+  if (edit.amount) {
+    next.amount = edit.amount;
+    next.sure = true;
+    if (next.kind === "note") next.kind = "mixed";
+    said.push(`số tiền ${fmtVnd(edit.amount)}`);
+  }
+  if (edit.wallet) {
+    const known = wallets.length ? matchWallet(wallets, edit.wallet) : null;
+    next.wallet = known?.name ?? edit.wallet;
+    said.push(`ví ${next.wallet}${known ? "" : " (ví mới)"}`);
+  }
+  if (edit.category) {
+    next.category = edit.category;
+    said.push(`danh mục ${edit.category}`);
+  }
+  if (edit.description) {
+    next.description = edit.description;
+    said.push(`mô tả "${edit.description}"`);
+  }
+  if (edit.flow) {
+    next.flow = edit.flow;
+    next.kind = edit.flow === "in" ? "topup" : "expense";
+    said.push(edit.flow === "in" ? "tiền vào" : "khoản chi");
+  }
+  // The bank line was already applied when the image was read; re-applying it on save
+  // would undo what the owner just typed (amount, wallet, direction).
+  next.manual = true;
+
+  await setS(c, PENDING_PREFIX + id, JSON.stringify(next));
+  const lead = `Em sửa thành ${said.join(", ")} rồi nè, anh xem đúng chưa:`;
+  if (next.card_msg) {
+    await editCard(c, { chat_id: owner, message_id: next.card_msg }, cardText(c, next, lead), buildKeyboard(id, next));
+    await sendTgText(c, owner, `Sửa rồi nha (${said.join(", ")}). Anh bấm nút trên thẻ, hoặc nhắn "ghi đi" là em lưu.`, "system");
+  } else {
+    await clearLatestPending(c);
+    await showCard(c, owner, next, lead);
+  }
+  return true;
 }

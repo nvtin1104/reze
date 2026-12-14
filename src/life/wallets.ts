@@ -124,7 +124,7 @@ export function tidyWalletName(raw: string): string | null {
   return s.replace(/(^|\s)(\p{L})/gu, (_, sp: string, ch: string) => sp + ch.toUpperCase());
 }
 
-function matchWallet(wallets: WalletBalance[], hint: string): WalletBalance | null {
+export function matchWallet(wallets: WalletBalance[], hint: string): WalletBalance | null {
   const cleaned = normalizeManageText(hint);
   const candidates = [cleaned, hint.trim()].filter(Boolean);
   for (const cand of candidates) {

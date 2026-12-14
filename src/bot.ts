@@ -1,9 +1,9 @@
 import { tryManageMessage } from "./ai/actions";
 import { transcribe } from "./ai/audio";
-import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg } from "./ai/chat";
+import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg, replyManaged } from "./ai/chat";
 import { afterReply } from "./ai/memory";
 import { isQuotaError } from "./ai/models";
-import { handleReceiptFollowUp, handleReceiptImage, isNoteCaption } from "./ai/receipt";
+import { handleReceiptEdit, handleReceiptFollowUp, handleReceiptImage, isNoteCaption } from "./ai/receipt";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
@@ -152,10 +152,13 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     }
   }
 
-  // Reply / follow-up ("ghi tiền giúp anh với") saves the pending receipt or the quoted bank SMS.
+  // While an image card waits: a correction ("50k", "ví tiền mặt") updates it,
+  // a go-ahead ("ghi giùm em", "ok") saves it, and a reply to a bank SMS books that SMS.
   if (text && !ingested?.mime.startsWith("image/")) {
     const quoted = (m.reply_to_message?.text || m.reply_to_message?.caption || "").trim();
     try {
+      const edited = await handleReceiptEdit(c, owner, text);
+      if (edited) return;
       const followed = await handleReceiptFollowUp(c, owner, text, quoted);
       if (followed) {
         await afterReply(c);
@@ -185,24 +188,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     // Manage pipeline first: parse → (confirm) → execute real writes.
     const managed = await tryManageMessage(c, text);
     if (managed) {
-      const reply = await aiCommandReply(
-        c,
-        managed.needConfirm
-          ? "Anh vừa yêu cầu thao tác quản lý. Em chưa ghi sổ. Hãy tóm tắt lại đúng fact sau và nhờ anh nhấn Xác nhận hoặc trả lời có/không:\n"
-            + managed.facts
-          : "Vừa thực hiện thao tác quản lý. Kết quả thật (bám sát từng dòng, không bịa thêm số liệu):\n"
-            + managed.facts
-            + "\nHãy báo lại anh Tín tự nhiên, ngắn gọn đúng giọng Reze.",
-        managed.facts,
-      );
-      if (managed.needConfirm) {
-        await sendTgText(c, owner, reply, "ai", [[
-          { text: "Xác nhận", callback_data: "ax:y" },
-          { text: "Hủy", callback_data: "ax:n" },
-        ]]);
-      } else {
-        await deliverAiReply(c, owner, reply);
-      }
+      await replyManaged(c, owner, managed);
       await afterReply(c);
       return;
     }

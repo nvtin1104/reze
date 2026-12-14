@@ -144,6 +144,9 @@ const TELEX_ALIASES: Record<string, string> = {
   quen: "quên",
   nhac: "nhắc",
   giup: "giúp",
+  // words the fuzzy fixer would otherwise turn into a connector ("dien" → "đến")
+  dien: "điện",
+  nuoc: "nước",
 };
 
 function applyPhraseFixes(original: string): string {
@@ -194,9 +197,15 @@ function fixToken(tok: string): string {
   if (TELEX_ALIASES[folded]) return lead + TELEX_ALIASES[folded] + trail;
 
   const hit = fuzzyPick(bare, TOKEN_DICT);
-  if (hit) return lead + hit + trail;
+  // A word typed with diacritics is a real word ("điện", "triệu"): only fix its accents
+  // ("chuyẻn" → "chuyển"), never swap it for a different word ("điện" → "đến").
+  const accented = folded !== bare.toLowerCase();
+  if (hit && (!accented || foldVn(hit) === folded)) return lead + hit + trail;
   return tok;
 }
+
+/** Spoken money units and their companions (folded), kept as typed after a number. */
+const MONEY_WORD = /^(?:trieu|tr|cu|nghin|ngan|canh|k|tram|ruoi|dong|d|vnd|vnd)[.,!]?$/;
 
 /**
  * Normalize manage-chat text: fix phrases, then tokens (verbs, wallets, particles).
@@ -209,10 +218,16 @@ export function normalizeManageText(text: string): string {
   // Phrase-level (tiền mặt, ngân hàng, trả nợ, …)
   s = applyPhraseFixes(s);
 
-  // Token-level
-  s = s
-    .split(/(\s+)/)
-    .map((part) => (/^\s+$/.test(part) ? part : fixToken(part)))
+  // Token-level. Money words after a figure ("2 triệu rưỡi", "50 ngàn", "5 trăm") are amounts,
+  // not typos: the fuzzy fixer would turn "triệu" into "tiêu" and "ngàn" into "ngân".
+  const parts = s.split(/(\s+)/);
+  s = parts
+    .map((part, i) => {
+      if (/^\s+$/.test(part)) return part;
+      const prev = parts.slice(0, i).filter((p) => p.trim()).slice(-2);
+      const afterFigure = /\d$/.test(prev[1] ?? "") || (/\d$/.test(prev[0] ?? "") && MONEY_WORD.test(foldVn(prev[1] ?? "")));
+      return afterFigure && MONEY_WORD.test(foldVn(part)) ? part : fixToken(part);
+    })
     .join("");
 
   // Second phrase pass after token fixes (e.g. tien + mat → already fixed individually)

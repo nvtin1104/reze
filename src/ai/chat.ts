@@ -283,6 +283,87 @@ export async function aiCommandReply(
   }
 }
 
+const SAY_TASK: Record<"done" | "ask" | "missing", string> = {
+  done: "Việc dưới đây ĐÃ làm xong. Báo lại anh như người yêu nhắn tin: 1-2 câu ngắn, không gạch đầu dòng.",
+  ask: "Em vừa đọc/phân tích xong nhưng CHƯA ghi gì. Kể ngắn điều em thấy (1-2 câu) rồi hỏi anh có muốn lưu không. Đừng liệt kê nút.",
+  missing: "Anh muốn làm việc dưới đây nhưng còn thiếu thông tin. Chỉ hỏi đúng phần còn thiếu, 1 câu tự nhiên. Không đưa ví dụ cú pháp.",
+};
+
+/** Money figures in `facts` the reply must keep, as digits ("45.000đ" → "45000"). Balances may be left out. */
+export function moneyFigures(facts: string): string[] {
+  const out: string[] = [];
+  for (const m of facts.matchAll(/(\d{1,3}(?:\.\d{3})+|\d+)đ/g)) {
+    const before = facts.slice(Math.max(0, (m.index ?? 0) - 24), m.index);
+    if (/số\s*dư|còn\s*lại/i.test(before)) continue;
+    out.push(m[1].replace(/\./g, ""));
+  }
+  return out;
+}
+
+/** The reply states `n` either in full ("45.000đ", "45000") or as thousands ("45k", "45 nghìn"). */
+export function statesAmount(reply: string, n: string): boolean {
+  const flat = reply.toLowerCase().replace(/[.,\s](?=\d{3}\b)/g, "");
+  if (flat.includes(n)) return true;
+  const v = Number(n);
+  if (v % 1000 !== 0) return false;
+  return new RegExp(`(?<!\\d)${v / 1000}\\s*(?:k|nghìn|ngàn|cành)(?![\\p{L}])`, "u").test(flat);
+}
+
+/**
+ * Turn a result into a short Reze-voiced line. The AI may rephrase, never renumber:
+ * if any amount from `facts` is missing from the reply (or changed), `fallback` is sent instead.
+ */
+export async function sayResult(
+  c: Ctx,
+  kind: "done" | "ask" | "missing",
+  facts: string,
+  fallback: string,
+): Promise<string> {
+  const reply = await aiCommandReply(
+    c,
+    SAY_TASK[kind]
+      + "\nGiữ nguyên từng số tiền, tên ví, mã giao dịch. Số dư ví chỉ nhắc khi thấp hoặc âm."
+      + "\nThông tin:\n" + facts,
+    fallback,
+    { maxTokens: 200 },
+  );
+  if (reply === fallback) return reply;
+  return moneyFigures(facts).every((n) => statesAmount(reply, n)) ? reply : fallback;
+}
+
+/**
+ * Answer a manage result (from text or a slash command):
+ * a write is told in a short line, a lookup is told in full, a missing piece is asked for,
+ * and a destructive action gets the Xác nhận / Hủy buttons.
+ */
+export async function replyManaged(
+  c: Ctx,
+  owner: string,
+  managed: { facts: string; needConfirm?: boolean; missing?: string; readonly?: boolean },
+): Promise<void> {
+  if (managed.needConfirm) {
+    const reply = await sayResult(c, "ask", managed.facts, `${managed.facts}\nAnh bấm Xác nhận, hoặc nhắn có/không giúp em nha.`);
+    await sendTgText(c, owner, reply, "ai", [[
+      { text: "Xác nhận", callback_data: "ax:y" },
+      { text: "Hủy", callback_data: "ax:n" },
+    ]]);
+    return;
+  }
+  if (managed.missing) {
+    await sendTgText(c, owner, await sayResult(c, "missing", managed.missing, managed.facts), "ai");
+    return;
+  }
+  // Lookups (số dư, danh sách việc, tìm ghi chú) are the answer itself: keep every line.
+  const reply = managed.readonly
+    ? await aiCommandReply(
+      c,
+      "Anh vừa hỏi, đây là số liệu thật trong sổ. Trả lời tự nhiên, đủ ý, giữ đúng từng con số, không bịa thêm:\n" + managed.facts,
+      managed.facts,
+    )
+    : await sayResult(c, "done", managed.facts, managed.facts);
+  await deliverAiReply(c, owner, reply);
+}
+
 /** Streams tokens through onDelta and returns the full text. */
 export async function aiStream(c: Ctx, onDelta: (t: string) => Promise<void>, extraSystem?: string): Promise<string> {
   const { model, messages } = await buildAiPayload(c, extraSystem);
