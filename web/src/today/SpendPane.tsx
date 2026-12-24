@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon } from "../Icon";
 import { DonutChart } from "../life/Charts";
 import { CAT_COLORS, curMonth, DashboardData, Expense, vnd } from "../life/types";
+import { LoadError, toast } from "../toast";
 import { SwipeItem } from "./SwipeItem";
 
 export function SpendPane({
@@ -19,7 +20,7 @@ export function SpendPane({
 
   const load = () => {
     api<DashboardData>(`/api/life/dashboard?month=${curMonth()}`)
-      .then(setData)
+      .then((d) => { setData(d); setErr(""); })
       .catch((e) => setErr((e as Error).message));
   };
 
@@ -29,12 +30,13 @@ export function SpendPane({
     try {
       await api(`/api/life/expenses/${e.id}`, { method: "DELETE" });
       load();
+      toast(`Đã xóa ${e.description} (${vnd(e.amount)})`, async () => { await api(`/api/life/expenses/${e.id}/restore`, { method: "POST" }); load(); });
     } catch (x) {
-      setErr((x as Error).message);
+      toast("Chưa xóa được: " + (x as Error).message);
     }
   };
 
-  if (err) return <div class="err">{err}</div>;
+  if (err && !data) return <LoadError text={err} onRetry={load} />;
   if (!data) return <div class="muted" style="padding:24px;text-align:center">Đang tải chi tiêu…</div>;
 
   const cats = data.summary.categories
@@ -49,6 +51,7 @@ export function SpendPane({
 
   return (
     <div class="bento">
+      {err && <LoadError text={err} onRetry={load} />}
       <div class="page-head" style="margin-bottom:2px">
         <h2>Chi tiêu</h2>
         <button type="button" onClick={onGoWallets}><Icon name="wallet" size={14} /> Ví</button>

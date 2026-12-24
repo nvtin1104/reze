@@ -1,4 +1,4 @@
-import { Ctx, getS, setS } from "../config";
+import { Ctx, delS, getS, setS } from "../config";
 import type { Persona } from "./personas";
 import { modelFor } from "./models";
 import { deleteByRef, deleteVectors, hasVectorize, queryVectors, upsertVectors, vecId } from "./vectorize";
@@ -207,6 +207,19 @@ export async function indexNote(c: Ctx, noteId: number, title: string, body: str
 }
 
 /** Re-index every active note, skipping unchanged ones, embedding many chunks per call; drops orphaned/deleted chunks. */
+async function reindexMemories(c: Ctx) {
+  const { results } = await c.env.DB.prepare("SELECT id,text FROM memories").all<{ id: number; text: string }>();
+  for (let i = 0; i < results.length; i += EMBED_BATCH) {
+    const part = results.slice(i, i + EMBED_BATCH);
+    const vecs = await embed(c, part.map((m) => m.text));
+    if (vecs.length < part.length) throw new Error("embedding incomplete");
+    await c.env.DB.batch(part.map((m, j) => c.env.DB.prepare("UPDATE memories SET vec=? WHERE id=?").bind(encodeVec(vecs[j]), m.id)));
+    await upsertVectors(c, part.map((m, j) => ({
+      id: vecId("memory", String(m.id), 0), values: vecs[j], metadata: { kind: "memory" as const, ref: String(m.id), text: m.text, chunk: 0 },
+    })));
+  }
+}
+
 export async function reindexAll(c: Ctx): Promise<number> {
   await c.env.DB.prepare("DELETE FROM rag_chunks WHERE note_id NOT IN (SELECT id FROM notes WHERE deleted_ms IS NULL)").run();
   const { results } = await c.env.DB.prepare("SELECT id,title,body FROM notes WHERE deleted_ms IS NULL").all<{ id: number; title: string; body: string }>();
@@ -221,6 +234,9 @@ export async function reindexAll(c: Ctx): Promise<number> {
   }
   if (batch.length) await writeIndex(c, batch);
   await reindexExpenses(c).catch((e) => console.error("reindexExpenses", e));
+  await reindexMemories(c).catch((e) => console.error("reindexMemories", e));
+  // The character's lore is embedded again at the next reply (ensureLoreIndexed).
+  for (const k of Object.keys(c.s)) if (k.startsWith("lore_ver:")) await delS(c, k);
   return results.length;
 }
 

@@ -27,6 +27,17 @@ const todoOut = (t: Todo & { files?: number }) => ({
   created_ms: t.ts * 1000, updated_ms: t.updated_ms, deleted: t.deleted_ms != null, files: t.files ?? 0,
 });
 
+/** Complete a full page with the remaining rows of its last `mod_ms`. */
+async function wholeMs<T extends { id: number; mod_ms: number }>(
+  page: T[],
+  rest: (ms: number, ids: string) => Promise<{ results: T[] }>,
+): Promise<T[]> {
+  if (page.length < PAGE) return page;
+  const ms = page[page.length - 1].mod_ms;
+  const same = page.filter((r) => r.mod_ms === ms).map((r) => r.id);
+  return [...page, ...(await rest(ms, JSON.stringify(same))).results];
+}
+
 async function pull(c: Ctx, since: number) {
   const t0 = nowMs();
   const db = c.env.DB;
@@ -37,23 +48,30 @@ async function pull(c: Ctx, since: number) {
        FROM todos t WHERE t.mod_ms>? ORDER BY t.mod_ms LIMIT ?`,
     ).bind(since, PAGE).all<Todo & { files: number }>(),
   ]);
-  const notes = nr.results;
+  // Rows changed in the same millisecond must not be split by a page, or the cursor could never get past them.
+  const notes = await wholeMs(nr.results, (ms, ids) =>
+    db.prepare("SELECT * FROM notes WHERE mod_ms=? AND id NOT IN (SELECT value FROM json_each(?))").bind(ms, ids).all<Note>());
+  const todos = await wholeMs(tr.results, (ms, ids) =>
+    db.prepare(
+      `SELECT t.*, (SELECT COUNT(*) FROM attachments a WHERE a.owner_type='todo' AND a.owner_id=t.id) files
+       FROM todos t WHERE t.mod_ms=? AND t.id NOT IN (SELECT value FROM json_each(?))`,
+    ).bind(ms, ids).all<Todo & { files: number }>());
   const atts = new Map<number, AttachRow[]>();
   if (notes.length) {
     const { results } = await db.prepare(
       `SELECT a.owner_id, f.id, f.name, f.mime, f.size FROM attachments a JOIN files f ON f.id=a.file_id
-       WHERE a.owner_type='note' AND a.owner_id IN (${notes.map(() => "?").join(",")}) ORDER BY a.id`,
-    ).bind(...notes.map((n) => n.id)).all<AttachRow & { owner_id: number }>();
+       WHERE a.owner_type='note' AND a.owner_id IN (SELECT value FROM json_each(?)) ORDER BY a.id`,
+    ).bind(JSON.stringify(notes.map((n) => n.id))).all<AttachRow & { owner_id: number }>();
     for (const r of results) {
       const list = atts.get(r.owner_id) ?? [];
       list.push({ id: r.id, name: r.name, mime: r.mime, size: r.size });
       atts.set(r.owner_id, list);
     }
   }
-  // A full page means there may be more: resume from the last row (overlap is harmless, merges are idempotent).
+  // A full page means there may be more: resume after the last row (overlap between the two lists is harmless, merges are idempotent).
   const cursors: number[] = [];
-  if (notes.length === PAGE) cursors.push(notes[notes.length - 1].mod_ms - 1);
-  if (tr.results.length === PAGE) cursors.push(tr.results[tr.results.length - 1].mod_ms - 1);
+  if (nr.results.length === PAGE) cursors.push(notes[notes.length - 1].mod_ms);
+  if (tr.results.length === PAGE) cursors.push(todos[todos.length - 1].mod_ms);
   const more = cursors.length > 0;
   return {
     now: t0,
@@ -61,7 +79,7 @@ async function pull(c: Ctx, since: number) {
     // Re-read the last 2s next time so a write racing this query is never missed.
     next_since: more ? Math.min(...cursors) : t0 - 2000,
     notes: notes.map((n) => noteOut(n, atts.get(n.id) ?? [])),
-    todos: tr.results.map(todoOut),
+    todos: todos.map(todoOut),
   };
 }
 

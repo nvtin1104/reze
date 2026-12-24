@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Icon, IconName } from "../Icon";
 import { curMonth, LifeSummary } from "../life/types";
+import { LoadError } from "../toast";
 import { BudgetBento } from "./BudgetBento";
 import { ExpenseQuickAdd } from "./ExpenseQuickAdd";
 import { FabMenu } from "./FabMenu";
@@ -51,25 +52,33 @@ export default function TodayWorkspace({
   const [sheet, setSheet] = useState<Sheet>(null);
   const [detail, setDetail] = useState<TodayTodo | null>(null);
   const [tick, setTick] = useState(0);
+  const [err, setErr] = useState("");
   const touchX = useRef<number | null>(null);
   const touchY = useRef<number | null>(null);
 
   const refresh = () => setTick((n) => n + 1);
 
   useEffect(() => {
-    if (!active) return;
-    api<LifeSummary & { meta?: { categories: string[] } }>(`/api/life/summary?month=${curMonth()}`)
+    api<LifeSummary & { meta?: { categories: string[]; default_wallet_id: number | null } }>(`/api/life/summary?month=${curMonth()}`)
       .then((s) => {
         setSummary(s);
         if (s.meta?.categories) setCategories(s.meta.categories);
-        const w = s.wallets?.find((x) => !x.is_debt) || s.wallets?.[0];
-        if (w) setWalletId(w.id);
+        setWalletId(s.meta?.default_wallet_id ?? s.wallets?.[0]?.id ?? null);
+        setErr("");
       })
-      .catch(() => setSummary(null));
+      .catch((e) => setErr((e as Error).message));
     api<{ todos: TodayTodo[] }>("/api/todos?filter=today")
       .then((r) => setTodos(r.todos))
-      .catch(() => setTodos([]));
-  }, [tick, active]);
+      .catch((e) => setErr((e as Error).message));
+  }, [tick]);
+  // Back on this tab: the other panes reload too, the bot may have written something meanwhile.
+  const first = useRef(true);
+  useEffect(() => { if (first.current) first.current = false; else if (active) refresh(); }, [active]);
+  useEffect(() => {
+    const f = () => { if (active && !document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, [active]);
 
   const goPane = (p: Pane) => onSub(paneHash(p));
 
@@ -136,6 +145,7 @@ export default function TodayWorkspace({
             <div class="page-head" style="margin-bottom:0">
               <h2>Hôm nay</h2>
             </div>
+            {err && <LoadError text={err} onRetry={refresh} />}
             <BudgetBento summary={summary} />
             <TodayTasks todos={todos} onChange={refresh} onOpen={setDetail} />
           </div>

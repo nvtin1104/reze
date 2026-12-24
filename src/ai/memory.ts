@@ -1,5 +1,6 @@
 import { Ctx, getS, setS } from "../config";
 import { now } from "../utils";
+import { aiText } from "./json";
 import { modelFor } from "./models";
 import { cos, decodeVec, embed, encodeVec, topK } from "./rag";
 import { deleteVectors, hasVectorize, queryVectors, upsertVectors, vecId } from "./vectorize";
@@ -105,13 +106,10 @@ export async function recallMemories(c: Ctx, q: Float32Array | null): Promise<st
 }
 
 async function runSmall(c: Ctx, model: string, system: string, user: string, maxTokens: number): Promise<string> {
-  const out = (await c.env.AI.run(model as any, {
+  return aiText(await c.env.AI.run(model as any, {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     max_tokens: maxTokens,
-  } as any)) as { response?: unknown };
-  // Workers AI hands back already-parsed JSON when the model output is valid JSON.
-  const r = out.response ?? "";
-  return (typeof r === "string" ? r : JSON.stringify(r)).trim();
+  } as any));
 }
 
 /** Ask the model for lasting facts in the user's last message. */

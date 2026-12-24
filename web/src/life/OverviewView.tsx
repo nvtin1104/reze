@@ -1,6 +1,8 @@
 import { useState } from "preact/hooks";
+import { parseAmount } from "../amount";
 import { api } from "../api";
 import { Icon } from "../Icon";
+import { toast } from "../toast";
 import { BarChart, DonutChart } from "./Charts";
 import { CAT_COLORS, DashboardData, Expense, vnd } from "./types";
 
@@ -31,9 +33,10 @@ export function OverviewView({
   const editBudget = async () => {
     const raw = prompt("Nhập ngân sách tháng (VND, nhập 0 để tắt):", String(s.monthly_budget));
     if (raw === null) return;
-    const val = Number(raw.replace(/[.,\s]/g, ""));
-    if (!Number.isFinite(val) || val < 0) return;
-    await api("/api/life/budget", { method: "PUT", json: { monthly_budget: val } });
+    const val = parseAmount(raw);
+    if (!(val >= 0)) { toast("Số tiền không hợp lệ. Gõ kiểu 5tr hoặc 5.000.000."); return; }
+    try { await api("/api/life/budget", { method: "PUT", json: { monthly_budget: val } }); }
+    catch (e) { toast("Chưa lưu được: " + (e as Error).message); return; }
     onRefresh();
   };
 

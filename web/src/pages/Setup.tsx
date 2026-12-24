@@ -121,7 +121,7 @@ export function Setup({ st, onChange }: { st: SetupState; onChange: () => void }
     setBusy(true); setErr("");
     try {
       await api("/api/setup/admin", { method: "POST", json: { password: pw } });
-      token.set(pw.trim());
+      token.set((await api<{ token: string }>("/api/auth/password", { method: "POST", json: { password: pw } })).token);
       await onChange();
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };

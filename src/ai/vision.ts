@@ -1,5 +1,6 @@
 import { Ctx } from "../config";
 import { toBase64 } from "../utils";
+import { aiText } from "./json";
 import { modelFor } from "./models";
 
 /** Describe / OCR an image with the vision model (only called on demand, vision costs more neurons). */
@@ -47,7 +48,7 @@ export async function describeImage(
       }
     }
   }
-  return (out.response ?? out.description ?? "").trim();
+  return aiText(out) || (out.description ?? "").trim();
 }
 
 /**
@@ -115,7 +116,7 @@ export async function verifyOcrText(c: Ctx, ocr: string): Promise<string> {
       max_tokens: 900,
     } as any)) as { response?: string };
 
-    const verified = cleanOcrOutput(out.response ?? "");
+    const verified = cleanOcrOutput(aiText(out));
     // Prefer verified only if it still looks like real content and didn't collapse to a stub
     if (verified.length >= Math.min(12, cleaned.length * 0.4)) return verified;
   } catch (e) {

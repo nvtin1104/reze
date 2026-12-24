@@ -1182,3 +1182,10 @@ input.mini { width: 80px; padding: 3px 7px; font-size: 12.5px; }
   .seg { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .seg button { flex: none; }
 }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 90;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 9px 10px 9px 16px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); box-shadow: var(--shadow); font-size: 13.5px;
+}
+.toast button { flex: none; padding: 5px 10px; color: var(--accent-hi); font-weight: 600; }

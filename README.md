@@ -2,7 +2,7 @@
 
 Private Telegram bot + Workers AI + D1 + R2. The web UI (Vite + Preact, `web/`) is built to `dist/` and served by the
 same Worker as static assets; the Worker also serves the JSON API, the Telegram webhook and a per-minute cron
-(todo reminders).
+(todo reminders, unfinished Telegram messages, monthly fixed expenses).
 
 ## Reze pet motion
 
@@ -24,7 +24,8 @@ The viewer adds cel shading, garment deformation, ledge placement, gaze and proc
 
 ## Layout
 `web/` Vite+Preact UI · `src/` Worker (`index.ts` routing, `bot.ts` updates, `commands.ts` /note /todo /checknote /checktodo,
-`reminders.ts` cron, `ai/` per-task models, `api/` HTTP API) · `schema.sql` idempotent D1 schema.
+`inbox.ts` retry of unfinished messages, `reminders.ts` cron, `ai/` per-task models (`understand.ts` message → actions, `perform.ts` writes them,
+`receipt.ts` images), `api/` HTTP API) · `schema.sql` idempotent D1 schema.
 
 ## Setup modes
 Config is read from env first, then the D1 `settings` table. On first visit the web page asks for a mode:
@@ -70,14 +71,28 @@ to `wrangler.toml` to keep it.
 ## Local dev
 Create `.dev.vars` with the four secrets, then `pnpm db:local && pnpm dev`.
 
+## Tests
+`pnpm test` runs `tests/*.test.ts` (message understanding in `manage`, wallets and debt in `ledger`, reminders and API checks in `reliability`,
+retries, web chat and login in `delivery`, budgets, fixed expenses and file cleanup in `upkeep`) against an in-memory SQLite with the real schema.
+Needs Node 22.13+. When the bot misreads a message, add that message there first.
+
 ## Upgrading
-The D1 schema lives in `migrations/` (`0001_init.sql` is the full schema; `schema.sql` is a readable copy of it).
+The D1 schema lives in `migrations/` (`schema.sql` is a readable copy of all of them).
 After pulling, run `pnpm db:remote` (`wrangler d1 migrations apply --remote`), then `pnpm run deploy`. Schema changes go in a
 new `migrations/000N_*.sql` file (e.g. `ALTER TABLE ... ADD COLUMN`); never edit a migration that was already applied.
 
+### Vector search filters
+Searches filter by `kind` and `ref`, which Vectorize only honours when an index exists for them. Once per account:
+```
+pnpm exec wrangler vectorize create-metadata-index reze-rag --property-name=kind --type=string
+pnpm exec wrangler vectorize create-metadata-index reze-rag --property-name=ref --type=string
+```
+Vectors stored before that are not covered: re-index them afterwards (`POST /api/rag/reindex`).
+
 ## API (`Authorization: Bearer ADMIN_TOKEN` header only - no `?token=`)
 All endpoints are strictly scoped to `OWNER_CHAT_ID`:
-- `GET /api/messages?after=` (`after=latest` returns just `last_id`), `POST /api/messages {text,file_id?}` (direct chat with AI), `DELETE /api/messages`
+- `POST /api/auth/password {password}` (public) → `{token}`: a 30-day web session; 10 wrong tries block an address for 15 minutes
+- `GET /api/messages?after=` (`after=latest` returns just `last_id`), `GET /api/messages?before=<id|latest>` (newest page first, `more`), `POST /api/messages {text,file_id?}` (direct chat with AI), `DELETE /api/messages`
 - `POST /api/files` (raw body, `X-Filename` URL-encoded), `GET /api/files`, `GET /api/files/:id?inline=1`, `DELETE /api/files/:id`
 - `GET|PUT /api/settings` (per-task models, personalization, RAG), `GET /api/status`
 - `GET|POST /api/notes`, `GET|PUT|DELETE /api/notes/:id`; `GET|POST /api/todos`, `GET|PUT|DELETE /api/todos/:id`; `POST|DELETE /api/{notes|todos}/:id/files`
@@ -85,4 +100,5 @@ All endpoints are strictly scoped to `OWNER_CHAT_ID`:
   Pull returns every row with `mod_ms > since` (tombstones included, `deleted:true`) plus `next_since`/`more`; push upserts by
   `id` or `client_id` (idempotent), applies an item only if its `updated_ms` is not older than the row's (newest edit wins) and
   answers one `{client_id, id, applied}` per item. Deletes are soft (tombstones purged after 30 days).
+- `/api/life/*`: `dashboard`, `expenses`, `transfers`, `wallets`, `pay-debt`, `budget`, `recurring`, `export`; `POST /api/life/{expenses|transfers}/:id/restore` undoes a delete
 - `GET /api/setup/state` (public), `POST /api/setup/{admin,token,webhook,finish}`, `GET /api/setup/check`

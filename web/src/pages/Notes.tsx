@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, fmtTs, uploadFile } from "../api";
 import { checklistToText, textToChecklist, toggleChecklistAt } from "../checklist";
 import { Icon } from "../Icon";
+import { LoadError, toast } from "../toast";
 import { Att, Attachments } from "./Attachments";
 import { CardChecklist, CardImages, ChecklistEditor, colorClass, ColorPicker, ImageThumb, KEEP_COLORS, NoteColor } from "./KeepToolbar";
 
@@ -27,13 +28,15 @@ const readLayout = (): "grid" | "list" => {
   try { return localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "grid"; } catch { return "grid"; }
 };
 
-export function Notes({ onGo }: { onGo: (tab: string) => void }) {
+export function Notes({ active = true, onGo }: { active?: boolean; onGo: (tab: string) => void }) {
   const [view, setView] = useState<NoteView>("active");
   const [list, setList] = useState<Note[]>([]);
   const [q, setQ] = useState("");
   const [colorFilter, setColorFilter] = useState<NoteColor>("");
   const [layout, setLayout] = useState<"grid" | "list">(readLayout);
   const [err, setErr] = useState("");
+  const [loadErr, setLoadErr] = useState("");
+  const [tz, setTz] = useState(7);
 
   // Quick composer state
   const [compOpen, setCompOpen] = useState(false);
@@ -57,12 +60,13 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
   const load = () => {
     const params = new URLSearchParams({ q, view });
     if (colorFilter) params.set("color", colorFilter);
-    api<{ notes: Note[] }>(`/api/notes?${params.toString()}`)
-      .then((r) => setList(r.notes))
-      .catch((e) => setErr(e.message));
+    api<{ notes: Note[]; tz: number }>(`/api/notes?${params.toString()}`)
+      .then((r) => { setList(r.notes); setTz(r.tz); setLoadErr(""); })
+      .catch((e) => setLoadErr(e.message));
   };
 
-  useEffect(() => { load(); }, [q, view, colorFilter]);
+  // Also on every return to this tab: the bot or another device may have changed something.
+  useEffect(() => { if (active) load(); }, [q, view, colorFilter, active]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setCur(null); setPaletteId(null); } };
     window.addEventListener("keydown", onKey);
@@ -207,6 +211,7 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
       await api(`/api/notes/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE" });
       if (cur?.id === id) setCur(null);
       load();
+      if (!purge) toast("Đã chuyển vào thùng rác", () => restoreCard(id));
     } catch (x) {
       setErr((x as Error).message);
     }
@@ -267,7 +272,7 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
 
         <div class="keep-card-foot" onClick={(e) => e.stopPropagation()}>
           <span class="keep-card-meta">
-            {fmtTs(n.updated_ts, 7)}
+            {fmtTs(n.updated_ts, tz)}
             {n.files ? <> · <Icon name="clip" size={12} /> {n.files}</> : null}
           </span>
           <div class="keep-card-tools">
@@ -369,6 +374,7 @@ export function Notes({ onGo }: { onGo: (tab: string) => void }) {
       </div>
 
       {err && <div class="err">{err}</div>}
+      {loadErr && <LoadError text={loadErr} onRetry={load} />}
 
       {/* Ô tạo nhanh kiểu Google Keep */}
       {view === "active" && (

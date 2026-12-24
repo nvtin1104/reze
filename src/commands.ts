@@ -1,14 +1,11 @@
-import {
-  executeAction,
-  handleActionConfirmCallback,
-  tryManageMessage,
-  type BotAction,
-} from "./ai/actions";
+import { handleActionConfirmCallback, tryManageMessage } from "./ai/actions";
+import { BotAction } from "./ai/actionTypes";
 import { aiCommandReply, deliverAiReply, replyManaged } from "./ai/chat";
 import { afterReply } from "./ai/memory";
+import { executeAction } from "./ai/perform";
 import { handleReceiptCallback } from "./ai/receipt";
 import { Ctx } from "./config";
-import { handleLoginCallback, handleLoginStart } from "./login";
+import { handleLoginCallback, handleLoginStart, revokeSessions } from "./login";
 import { sendTgText, tg } from "./telegram";
 
 /** Splits "/cmd@bot args" into ["cmd", "args"]; null if not a command. */
@@ -24,6 +21,7 @@ const HELP_TEXT =
   + "• Ghi chú: \"ghi chú wifi | pass 123\"\n"
   + "• Trí nhớ: \"nhớ: anh thích cà phê\", \"quên: …\"\n"
   + "• Lệnh tắt: /nap /chi /spend /transfer /vi /todo /note /remember /forget /copy /help\n"
+  + "• /logout: đăng xuất web trên mọi thiết bị\n"
   + "Xóa khoản chi hoặc ví sẽ hỏi xác nhận (trả lời có/không).";
 
 /**
@@ -38,6 +36,12 @@ export async function handleCommand(c: Ctx, owner: string, cmd: string, args: st
       return true;
     }
     await sendTgText(c, owner, "Chào anh. Em ở đây — nhắn bình thường hoặc /help để xem em làm được gì.", "system");
+    return true;
+  }
+
+  if (cmd === "logout") {
+    const n = await revokeSessions(c);
+    await sendTgText(c, owner, n ? `Đã đăng xuất ${n} phiên web. Muốn vào lại thì đăng nhập mới nha.` : "Không có phiên web nào đang mở.", "system");
     return true;
   }
 

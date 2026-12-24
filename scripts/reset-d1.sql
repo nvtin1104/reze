@@ -1,5 +1,6 @@
 PRAGMA foreign_keys = OFF;
 DROP TABLE IF EXISTS attachments;
+DROP TABLE IF EXISTS auth_attempts;
 DROP TABLE IF EXISTS clips;
 DROP TABLE IF EXISTS expense_chunks;
 DROP TABLE IF EXISTS expenses;
@@ -12,8 +13,11 @@ DROP TABLE IF EXISTS notes;
 DROP TABLE IF EXISTS pending_life_actions;
 DROP TABLE IF EXISTS processed_updates;
 DROP TABLE IF EXISTS rag_chunks;
+DROP TABLE IF EXISTS recurring_expenses;
+DROP TABLE IF EXISTS recurring_runs;
 DROP TABLE IF EXISTS sessions;
 DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS tg_inbox;
 DROP TABLE IF EXISTS todos;
 DROP TABLE IF EXISTS wallet_transfers;
 DROP TABLE IF EXISTS wallets;

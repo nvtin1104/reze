@@ -24,7 +24,9 @@ const clean = (s: string) =>
   s.replace(/\s+/g, " ").replace(/^(?:lúc|vào|nhắc|nhớ|-|,|:)\s+/i, "").replace(/\s+(?:lúc|vào|nhắc|-|,)$/i, "").trim();
 
 export function parseWhen(input: string, nowTs: number, offH: number): { title: string; when: number | null } {
-  let s = ` ${input} `;
+  // "toi mai" / "chieu nay" typed without accents ("toi" alone is more likely "tôi").
+  const PERIOD: Record<string, string> = { sang: "sáng", trua: "trưa", chieu: "chiều", toi: "tối", dem: "đêm" };
+  let s = ` ${input} `.replace(/(?<=\s)(sang|trua|chieu|toi|dem)(?=\s+(?:mai|nay|mốt)\s)/gi, (w) => PERIOD[w.toLowerCase()]);
 
   // relative: "10s nữa", "30p nữa", "2 giờ sau", "1 ngày nữa"
   const rel = s.match(/(\d+)\s*(giây|giay|sec|s|phút|phut|ph|p|giờ|gio|tiếng|tieng|h|g|ngày|ngay|d)\s+(?:nữa|nua|sau)(?=\s)/i);
@@ -80,20 +82,30 @@ export function parseWhen(input: string, nowTs: number, offH: number): { title: 
     hh = +tm[1];
     mi = +(tm[2] ?? tm[3] ?? 0);
     s = s.replace(tm[0], " ");
-    const per = s.match(/(?<=\s)(sáng|chiều|tối|đêm)(?=\s)/i);
+    const per = s.match(/(?<=\s)(sáng|trưa|chiều|tối|đêm)(?=\s)/i);
     if (per) {
-      if (/chiều|tối/i.test(per[1]) && hh < 12) hh += 12;
+      const night = /tối|đêm/i.test(per[1]);
+      if (hh === 12 && night) hh = 24; // "12h đêm nay" is the midnight that ends today
+      else if ((/chiều|tối/i.test(per[1]) && hh < 12) || (/đêm/i.test(per[1]) && hh >= 6 && hh < 12) || (/trưa/i.test(per[1]) && hh < 4)) hh += 12;
+      // "2h đêm nay" said in the daytime is the coming night, after midnight.
+      else if (/đêm/i.test(per[1]) && hh < 6 && dayOffset === 0 && Date.UTC(y, mo, d, hh, mi) / 1000 <= L) dayOffset = 1;
       s = s.replace(per[0], " ");
     }
   }
-  if (hh !== null && (hh > 23 || mi > 59)) return { title: clean(input), when: null };
+  if (hh !== null && (hh > 24 || (hh === 24 && +tm![1] !== 12) || mi > 59)) return { title: clean(input), when: null };
   if (hh === null && !dateGiven && dayOffset === null) return { title: clean(input), when: null };
 
   if (dayOffset !== null) {
     const t = new Date(Date.UTC(y, mo, d + dayOffset));
     y = t.getUTCFullYear(); mo = t.getUTCMonth(); d = t.getUTCDate();
   }
-  if (hh === null) { hh = 8; mi = 0; }
+  if (hh === null) {
+    // "tối mai" without a clock time: the usual hour of that part of the day.
+    const per = dayOffset !== null ? s.match(/(?<=\s)(sáng|trưa|chiều|tối|đêm)(?=\s)/i) : null;
+    if (per) s = s.replace(per[0], " ");
+    hh = { trưa: 12, chiều: 14, tối: 19, đêm: 21 }[per?.[1].toLowerCase() ?? ""] ?? 8;
+    mi = 0;
+  }
   let local = Date.UTC(y, mo, d, hh, mi) / 1000;
   if (local <= L) {
     if (dayOffset === null && !dateGiven) local += 86400; // time only, already passed -> tomorrow
@@ -111,17 +123,18 @@ const DAY = 86400;
 /** 0 = Monday … 6 = Sunday, in the owner's local time. */
 const weekday = (ts: number, offH: number) => (new Date((ts + offH * 3600) * 1000).getUTCDay() + 6) % 7;
 
+/** The occurrence after `due` that is still ahead of `now`: finishing today's task early moves it to the next day. */
 export function nextOccurrence(due: number, repeat: string, now: number, offH: number): number | null {
   if (repeat === "daily") {
-    let n = due;
+    let n = due + DAY;
     while (n <= now) n += DAY;
     return n;
   }
   if (repeat === "weekdays") {
     const skip = (n: number) => { const w = weekday(n, offH); return w === 5 ? n + 2 * DAY : w === 6 ? n + DAY : n; };
-    let n = due;
+    let n = skip(due + DAY);
     while (n <= now) n = skip(n + DAY);
-    return skip(n);
+    return n;
   }
   const m = repeat.match(/^weekly:(\d+)$/);
   if (m && Number(m[1]) > 0) {

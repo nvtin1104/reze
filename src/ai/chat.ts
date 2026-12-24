@@ -7,6 +7,7 @@ import { fmtVnd } from "../life/types";
 import { calcNetBalance, formatWalletLine } from "../life/wallets";
 import { detectChatIntent } from "./intent";
 import { synthesize } from "./audio";
+import { aiText } from "./json";
 import { isQuotaError, modelFor, QUOTA_MSG } from "./models";
 import { COMMAND_RE, historySize, recallMemories } from "./memory";
 import { personaFor } from "./personas";
@@ -205,13 +206,13 @@ export async function payloadFor(c: Ctx, turns: Turn[], extraSystem?: string) {
 export async function testReply(c: Ctx, turns: Turn[]): Promise<string> {
   const { model, messages } = await payloadFor(c, turns);
   const out = (await c.env.AI.run(model as any, { messages, max_tokens: maxTokens(c) } as any)) as { response?: string };
-  return stripIcons((out.response ?? "").trim());
+  return stripIcons(aiText(out));
 }
 
 export async function aiReply(c: Ctx, extraSystem?: string): Promise<string> {
   const { model, messages } = await buildAiPayload(c, extraSystem);
   const out = (await c.env.AI.run(model as any, { messages, max_tokens: maxTokens(c) } as any)) as { response?: string };
-  return stripIcons((out.response ?? "").trim());
+  return stripIcons(aiText(out));
 }
 
 /** Temporary kill-switch: bot replies are text-only until voice clone / TTS is ready. */
@@ -275,7 +276,7 @@ export async function aiCommandReply(
       ],
       max_tokens: Math.min(maxTokens(c), opts?.maxTokens ?? 350),
     } as any)) as { response?: string };
-    const text = stripIcons((out.response ?? "").trim());
+    const text = stripIcons(aiText(out));
     return text || fallback;
   } catch (e) {
     console.error("aiCommandReply", e);
@@ -336,32 +337,34 @@ export async function sayResult(
  * a write is told in a short line, a lookup is told in full, a missing piece is asked for,
  * and a destructive action gets the Xác nhận / Hủy buttons.
  */
-export async function replyManaged(
-  c: Ctx,
-  owner: string,
-  managed: { facts: string; needConfirm?: boolean; missing?: string; readonly?: boolean },
-): Promise<void> {
+export async function replyManaged(c: Ctx, owner: string, managed: Managed): Promise<void> {
+  const reply = await managedText(c, managed);
   if (managed.needConfirm) {
-    const reply = await sayResult(c, "ask", managed.facts, `${managed.facts}\nAnh bấm Xác nhận, hoặc nhắn có/không giúp em nha.`);
     await sendTgText(c, owner, reply, "ai", [[
       { text: "Xác nhận", callback_data: "ax:y" },
       { text: "Hủy", callback_data: "ax:n" },
     ]]);
     return;
   }
-  if (managed.missing) {
-    await sendTgText(c, owner, await sayResult(c, "missing", managed.missing, managed.facts), "ai");
-    return;
+  await deliverAiReply(c, owner, reply);
+}
+
+type Managed = { facts: string; needConfirm?: boolean; missing?: string; readonly?: boolean };
+
+/** The words of a manage result, the same on Telegram and on the web. */
+export async function managedText(c: Ctx, managed: Managed): Promise<string> {
+  if (managed.needConfirm) {
+    return sayResult(c, "ask", managed.facts, `${managed.facts}\nAnh bấm Xác nhận, hoặc nhắn có/không giúp em nha.`);
   }
+  if (managed.missing) return sayResult(c, "missing", managed.missing, managed.facts);
   // Lookups (số dư, danh sách việc, tìm ghi chú) are the answer itself: keep every line.
-  const reply = managed.readonly
-    ? await aiCommandReply(
+  return managed.readonly
+    ? aiCommandReply(
       c,
       "Anh vừa hỏi, đây là số liệu thật trong sổ. Trả lời tự nhiên, đủ ý, giữ đúng từng con số, không bịa thêm:\n" + managed.facts,
       managed.facts,
     )
-    : await sayResult(c, "done", managed.facts, managed.facts);
-  await deliverAiReply(c, owner, reply);
+    : sayResult(c, "done", managed.facts, managed.facts);
 }
 
 /** Streams tokens through onDelta and returns the full text. */
@@ -386,7 +389,7 @@ export async function aiStream(c: Ctx, onDelta: (t: string) => Promise<void>, ex
           const payload = line.slice(5).trim();
           if (!payload || payload === "[DONE]") continue;
           try {
-            const rawChunk = JSON.parse(payload).response ?? "";
+            const rawChunk = String(JSON.parse(payload).response ?? ""); // a lone figure can arrive as a number
             const chunk = rawChunk.replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D\u20E3]/gu, "");
             if (chunk) {
               full += chunk;
@@ -395,8 +398,8 @@ export async function aiStream(c: Ctx, onDelta: (t: string) => Promise<void>, ex
           } catch {}
         }
       }
-    } else if (out && typeof out.response === "string") {
-      full = stripIcons(out.response);
+    } else if (out) {
+      full = stripIcons(aiText(out));
       if (full) await onDelta(full);
     }
   } catch (e) {

@@ -2,12 +2,13 @@ import { Ctx, getS, tzOffset } from "../config";
 import { normColor, normKind, NoteColor, NoteKind } from "../notes";
 import { fmtLocalFull, parseLocalFull } from "../timeutil";
 import { now } from "../utils";
+import { aiJson } from "./json";
 import { modelFor } from "./models";
 
 /** Fallback when the regex parser finds no time: let a small model extract {title, when}. */
 export async function aiParseTodo(c: Ctx, text: string): Promise<{ title: string; when: number | null } | null> {
   const off = tzOffset(c);
-  const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
+  const out = await c.env.AI.run(modelFor(c, "parse") as any, {
     messages: [
       {
         role: "system",
@@ -18,17 +19,11 @@ export async function aiParseTodo(c: Ctx, text: string): Promise<{ title: string
       { role: "user", content: text },
     ],
     max_tokens: 80,
-  } as any)) as { response?: string };
-  const m = (out.response ?? "").match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    const j = JSON.parse(m[0]) as { title?: string; when?: string | null };
-    const when = j.when ? parseLocalFull(j.when, off) : null;
-    if (!j.title) return null;
-    return { title: String(j.title).trim(), when: when && when > now() ? when : null };
-  } catch {
-    return null;
-  }
+  } as any);
+  const j = aiJson<{ title?: string; when?: string | null }>(out);
+  if (!j?.title) return null;
+  const when = j.when ? parseLocalFull(String(j.when), off) : null;
+  return { title: String(j.title).trim(), when: when && when > now() ? when : null };
 }
 
 export type ParsedNote = {
@@ -79,7 +74,7 @@ export async function aiParseNote(c: Ctx, raw: string): Promise<ParsedNote> {
   const base = heuristicParseNote(raw);
   if (getS(c, "ai_enabled") !== "1" || !raw.trim()) return base;
   try {
-    const out = (await c.env.AI.run(modelFor(c, "parse") as any, {
+    const out = await c.env.AI.run(modelFor(c, "parse") as any, {
       messages: [
         {
           role: "system",
@@ -94,17 +89,16 @@ export async function aiParseNote(c: Ctx, raw: string): Promise<ParsedNote> {
         { role: "user", content: raw.slice(0, 2000) },
       ],
       max_tokens: 320,
-    } as any)) as { response?: string };
-    const m = (out.response ?? "").match(/\{[\s\S]*\}/);
-    if (!m) return base;
-    const j = JSON.parse(m[0]) as {
+    } as any);
+    const j = aiJson<{
       title?: string;
       kind?: string;
       body?: string;
       items?: string[];
       color?: string;
       pinned?: boolean;
-    };
+    }>(out);
+    if (!j) return base;
     const kind = normKind(j.kind);
     let body = String(j.body ?? "").trim();
     if (kind === "checklist" && Array.isArray(j.items) && j.items.length) {
@@ -146,17 +140,16 @@ export async function aiProcessNote(
       ? "Tóm tắt ghi chú thật súc tích bằng các gạch đầu dòng ngắn, giữ lại các thông tin quan trọng (số liệu, tên, ngày giờ). Trả về JSON: {\"title\":\"...\",\"kind\":\"text\",\"body\":\"...\"}. Giữ nguyên ngôn ngữ gốc."
       : "Sắp xếp và làm gọn ghi chú cho dễ đọc, đặt tiêu đề ngắn gọn nếu thiếu. Nếu là danh sách các mục thì chọn kind=\"checklist\" + items, ngược lại chọn kind=\"text\" + body. Không bỏ sót ý quan trọng, không bịa thêm. Trả về JSON: {\"title\":\"...\",\"kind\":\"text\"|\"checklist\",\"body\":\"...\",\"items\":[]}.";
 
-  const out = (await c.env.AI.run(modelFor(c, "chat") as any, {
+  const out = await c.env.AI.run(modelFor(c, "chat") as any, {
     messages: [
       { role: "system", content: instruction + " Chỉ trả về JSON, không giải thích." },
       { role: "user", content: src.slice(0, 4000) },
     ],
     max_tokens: 450,
-  } as any)) as { response?: string };
+  } as any);
 
-  const m = (out.response ?? "").match(/\{[\s\S]*\}/);
-  if (!m) throw new Error("AI không trả về kết quả hợp lệ, thử lại nhé.");
-  const j = JSON.parse(m[0]) as { title?: string; kind?: string; body?: string; items?: string[] };
+  const j = aiJson<{ title?: string; kind?: string; body?: string; items?: string[] }>(out);
+  if (!j) throw new Error("AI không trả về kết quả hợp lệ, thử lại nhé.");
   const kind: NoteKind = input.action === "checklist" ? "checklist" : input.action === "summarize" ? "text" : normKind(j.kind ?? curKind);
   let body = String(j.body ?? "").trim();
   if (kind === "checklist" && Array.isArray(j.items) && j.items.length) {

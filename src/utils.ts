@@ -4,6 +4,9 @@ export const json = (data: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 
+/** The request itself is wrong (bad date, unknown wallet…): the message is for the user, the API answers 400. */
+export class InputError extends Error {}
+
 export const now = () => Math.floor(Date.now() / 1000);
 
 export function safeEq(a: string, b: string): boolean {

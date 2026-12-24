@@ -1,21 +1,53 @@
+import { resolveDate } from "../ai/money";
 import { Ctx, setS } from "../config";
-import { createExpenses, deleteExpense, listCategoryNames, listExpenses, updateExpense } from "../life/expenses";
-import { exportLifeCsv, getLifeSummary } from "../life/stats";
+import { createExpenses, deleteExpense, listCategoryNames, listExpenses, restoreExpense, updateExpense } from "../life/expenses";
+import { addRecurring, deleteRecurring, listRecurring, setRecurringActive } from "../life/recurring";
+import { exportLifeCsv, getLifeSummary, setCategoryBudget } from "../life/stats";
 import {
   createWallet,
   deleteTransfer,
   deleteWallet,
+  getWalletById,
   listTransfers,
   listWalletBalances,
   payDebt,
   reconcileWallet,
   recordTransfer,
   resolveWallet,
+  restoreTransfer,
   updateWallet,
 } from "../life/wallets";
-import { json } from "../utils";
+import { InputError, json } from "../utils";
+
+/** Reject what would corrupt the ledger: dates that don't exist, amounts that aren't numbers, unknown wallets. */
+async function checkEntry(c: Ctx, b: { date?: unknown; time?: unknown; amount?: unknown }, walletIds: unknown[] = []) {
+  if (b.date !== undefined && b.date !== "") {
+    if (typeof b.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.date) || !resolveDate(b.date, b.date)) {
+      throw new InputError("Ngày không hợp lệ (cần dạng YYYY-MM-DD)");
+    }
+  }
+  if (b.time !== undefined && b.time !== "" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(b.time))) {
+    throw new InputError("Giờ không hợp lệ (cần dạng HH:MM)");
+  }
+  if (b.amount !== undefined && !(Number(b.amount) >= 1 && Number(b.amount) < 1e12)) throw new InputError("Số tiền không hợp lệ");
+  for (const id of walletIds) {
+    if (id === undefined || id === null) continue;
+    if (!(await getWalletById(c, Number(id) || 0))) throw new InputError("Không tìm thấy ví");
+  }
+}
 
 export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response> {
+  try {
+    return await route(req, c, url);
+  } catch (e) {
+    if (e instanceof InputError) return json({ error: e.message }, 400);
+    throw e;
+  }
+}
+
+const defaultWalletId = async (c: Ctx) => (await resolveWallet(c).catch(() => null))?.id ?? null;
+
+async function route(req: Request, c: Ctx, url: URL): Promise<Response> {
   const p = url.pathname;
   const method = req.method;
 
@@ -24,25 +56,40 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
     const month = url.searchParams.get("month") ?? undefined;
     const [summary, expenses, transfers, categories] = await Promise.all([
       getLifeSummary(c, month),
-      listExpenses(c, { month, limit: 300 }),
-      listTransfers(c, 100, month),
+      listExpenses(c, { month, limit: 2000 }),
+      listTransfers(c, 1000, month),
       listCategoryNames(c),
     ]);
-    return json({ summary, expenses, transfers, meta: { categories } });
+    return json({ summary, expenses, transfers, meta: { categories, default_wallet_id: await defaultWalletId(c) } });
   }
 
   if (p === "/api/life/summary" && method === "GET") {
     const month = url.searchParams.get("month") ?? undefined;
-    const [summary, categories] = await Promise.all([getLifeSummary(c, month), listCategoryNames(c)]);
-    return json({ ...summary, meta: { categories } });
+    const [summary, categories, default_wallet_id] = await Promise.all([getLifeSummary(c, month), listCategoryNames(c), defaultWalletId(c)]);
+    return json({ ...summary, meta: { categories, default_wallet_id } });
   }
 
   if (p === "/api/life/budget" && method === "PUT") {
-    const b = (await req.json()) as { monthly_budget?: number };
+    const b = (await req.json()) as { monthly_budget?: number; category?: string; amount?: number };
+    if (b.category) {
+      const amount = Number(b.amount);
+      if (!(amount >= 0 && amount < 1e12)) throw new InputError("Số tiền không hợp lệ");
+      await setCategoryBudget(c, b.category, amount);
+      return json({ ok: true });
+    }
     const val = Math.max(0, Math.round(Number(b.monthly_budget) || 0));
     await setS(c, "life_monthly_budget", String(val));
     return json({ ok: true, monthly_budget: val });
   }
+
+  if (p === "/api/life/recurring" && method === "GET") return json({ items: await listRecurring(c) });
+  if (p === "/api/life/recurring" && method === "POST") {
+    await addRecurring(c, (await req.json()) as Parameters<typeof addRecurring>[1]);
+    return json({ ok: true });
+  }
+  const rm = p.match(/^\/api\/life\/recurring\/(\d+)$/);
+  if (rm && method === "PUT") return json({ ok: await setRecurringActive(c, Number(rm[1]), Boolean(((await req.json()) as { active?: boolean }).active)) });
+  if (rm && method === "DELETE") return json({ ok: await deleteRecurring(c, Number(rm[1])) });
 
   if (p === "/api/life/wallets" && method === "GET") {
     return json({ wallets: await listWalletBalances(c) });
@@ -96,7 +143,7 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
   }
   if (p === "/api/life/transfers" && method === "POST") {
     const b = (await req.json()) as { date?: string; from_wallet_id?: number | null; to_wallet_id?: number | null; amount?: number; note?: string };
-    if (!(Number(b.amount) > 0)) return json({ error: "Số tiền không hợp lệ" }, 400);
+    await checkEntry(c, { date: b.date, amount: b.amount ?? 0 }, [b.from_wallet_id, b.to_wallet_id]);
     const r = await recordTransfer(c, {
       date: b.date,
       from_wallet_id: b.from_wallet_id ?? null,
@@ -114,7 +161,7 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
       date?: string;
       note?: string;
     };
-    if (!(Number(b.amount) > 0)) return json({ error: "Số tiền không hợp lệ" }, 400);
+    await checkEntry(c, { date: b.date, amount: b.amount ?? 0 });
     if (!b.from_wallet_id || !b.to_wallet_id) return json({ error: "Cần ví nguồn và ví trả sau" }, 400);
     try {
       const r = await payDebt(c, {
@@ -128,6 +175,12 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
     } catch (e) {
       return json({ error: (e as Error).message }, 400);
     }
+  }
+  const undo = p.match(/^\/api\/life\/(expenses|transfers)\/(\d+)\/restore$/);
+  if (undo && method === "POST") {
+    const id = Number(undo[2]);
+    const ok = await (undo[1] === "expenses" ? restoreExpense(c, id) : restoreTransfer(c, id));
+    return ok ? json({ ok }) : json({ error: "Không tìm thấy giao dịch đã xóa" }, 404);
   }
   const tm = p.match(/^\/api\/life\/transfers\/(\d+)$/);
   if (tm && method === "DELETE") {
@@ -148,7 +201,8 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
       merchant?: string; note?: string;
     };
     if (!(b.description ?? "").trim() || !(Number(b.amount) > 0)) return json({ error: "Thiếu mô tả hoặc số tiền" }, 400);
-    const walletId = b.wallet_id ? Number(b.wallet_id) : (await resolveWallet(c, b.wallet)).id;
+    await checkEntry(c, b, [b.wallet_id]);
+    const walletId = b.wallet_id ? Number(b.wallet_id) : (await resolveWallet(c, b.wallet, { strict: true })).id;
     const [created] = await createExpenses(c, [{
       date: b.date,
       time: b.time,
@@ -169,8 +223,13 @@ export async function lifeApi(req: Request, c: Ctx, url: URL): Promise<Response>
     const id = Number(em[1]);
     if (method === "PUT") {
       const b = (await req.json()) as Parameters<typeof updateExpense>[2];
-      const updated = await updateExpense(c, id, b);
-      return updated ? json({ ok: true, expense: updated }) : json({ error: "not found" }, 404);
+      await checkEntry(c, b, [b.wallet_id]);
+      try {
+        const updated = await updateExpense(c, id, b);
+        return updated ? json({ ok: true, expense: updated }) : json({ error: "not found" }, 404);
+      } catch (e) {
+        return json({ error: (e as Error).message }, 400);
+      }
     }
     if (method === "DELETE") {
       return json({ ok: await deleteExpense(c, id) });

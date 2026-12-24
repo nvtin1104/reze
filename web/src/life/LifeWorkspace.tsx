@@ -1,6 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, token } from "../api";
 import { Icon, IconName, Logo } from "../Icon";
+import { LoadError } from "../toast";
 import { ExpenseModal } from "./ExpenseModal";
 import { ExpensesView } from "./ExpensesView";
 import { OverviewView } from "./OverviewView";
@@ -31,18 +32,21 @@ export default function LifeWorkspace({
   const tab: LifeTab = sub === "expenses" || sub === "wallets" || sub === "stats" ? sub : "overview";
   const [month, setMonth] = useState(curMonth());
   const [data, setData] = useState<DashboardData | null>(() => cache.get(month) ?? null);
+  const shown = useRef(month);
   const [loading, setLoading] = useState(!cache.has(month));
   const [err, setErr] = useState("");
   const [modal, setModal] = useState<{ open: boolean; editing: Expense | null }>({ open: false, editing: null });
 
   const load = async (force = false) => {
-    if (!force && cache.has(month)) setData(cache.get(month)!);
+    // Never leave last month's numbers under the new month's title.
+    shown.current = month;
+    if (!force) setData(cache.get(month) ?? null);
     setLoading(!cache.has(month));
     setErr("");
     try {
       const res = await api<DashboardData>(`/api/life/dashboard?month=${month}`);
       cache.set(month, res);
-      setData(res);
+      if (shown.current === month) setData(res);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -141,7 +145,7 @@ export default function LifeWorkspace({
             </button>
           </div>
 
-          {err && <div class="err">{err}</div>}
+          {err && <LoadError text={err} onRetry={() => load(true)} />}
 
           {loading && !data ? (
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -172,7 +176,7 @@ export default function LifeWorkspace({
                   onExportTransfers={() => downloadCsv("transfers")}
                 />
               )}
-              {tab === "stats" && <StatsView data={data} />}
+              {tab === "stats" && <StatsView data={data} onRefresh={() => load(true)} />}
             </>
           ) : null}
         </main>
@@ -199,6 +203,7 @@ export default function LifeWorkspace({
           initial={modal.editing}
           categories={data.meta.categories}
           wallets={data.summary.wallets}
+          defaultWalletId={data.meta.default_wallet_id}
           onClose={() => setModal({ open: false, editing: null })}
           onSaved={() => load(true)}
         />

@@ -1,4 +1,4 @@
-import { attach, AttachRow, clearAttachments, listAttachments } from "./attachments";
+import { attach, AttachRow, listAttachments, purgeAttachments } from "./attachments";
 import { Ctx, tzOffset } from "./config";
 import { ImageThumb, loadImageMap, normColor, NoteColor } from "./notes";
 import { nextOccurrence } from "./timeutil";
@@ -54,6 +54,13 @@ export async function createTodo(
   return (await c.env.DB.prepare("SELECT * FROM todos WHERE id=?").bind(id).first<Todo>())!;
 }
 
+/** Reminder for the occurrence at `next`, as long before it as the current one was ("nhắc trước 1 tiếng"). */
+export function nextRemind(due: number, remind: number | null, next: number): number | null {
+  if (remind === null) return null;
+  const at = next - Math.max(0, due - remind);
+  return at > now() ? at : next;
+}
+
 export async function updateTodo(
   c: Ctx,
   id: number,
@@ -65,8 +72,11 @@ export async function updateTodo(
 ): Promise<boolean> {
   const cur = await c.env.DB.prepare("SELECT * FROM todos WHERE id=? AND deleted_ms IS NULL").bind(id).first<Todo>();
   if (!cur) return false;
-  let due = p.due_ts !== undefined ? p.due_ts : cur.due_ts;
-  let remind = p.remind_ts !== undefined ? p.remind_ts : p.due_ts !== undefined ? p.due_ts : cur.remind_ts;
+  // The web editor sends the due time back in whole minutes: the same minute is not a change.
+  const sameDue = p.due_ts === undefined || p.due_ts === cur.due_ts
+    || (p.due_ts != null && cur.due_ts != null && Math.floor(p.due_ts / 60) === Math.floor(cur.due_ts / 60));
+  let due = sameDue ? cur.due_ts : p.due_ts!;
+  let remind = p.remind_ts !== undefined ? p.remind_ts : sameDue ? cur.remind_ts : due;
   const repeat = isRepeat(p.repeat) ? p.repeat : cur.repeat;
   let done = p.done !== undefined ? (p.done ? 1 : 0) : cur.done;
   const archived = p.archived !== undefined ? (p.archived ? 1 : 0) : cur.archived;
@@ -78,7 +88,7 @@ export async function updateTodo(
   // Completing a repeating todo rolls it to its next occurrence instead of closing it.
   if (p.done === true && cur.done === 0 && repeat !== "none" && due) {
     const next = nextOccurrence(due, repeat, now(), tzOffset(c));
-    if (next) { due = next; remind = next; done = 0; rearm = true; }
+    if (next) { remind = nextRemind(due, remind, next); due = next; done = 0; rearm = true; }
   }
   const ms = nowMs();
   await c.env.DB.prepare(
@@ -110,7 +120,7 @@ export async function restoreTodo(c: Ctx, id: number): Promise<boolean> {
 
 export async function purgeTodo(c: Ctx, id: number) {
   await c.env.DB.prepare("DELETE FROM todos WHERE id=?").bind(id).run();
-  await clearAttachments(c, "todo", id);
+  await purgeAttachments(c, "todo", id);
 }
 
 export type TodoFilter = "open" | "done" | "all" | "today" | "archive" | "trash";

@@ -31,6 +31,20 @@ export async function listAttachments(c: Ctx, type: OwnerType, ownerId: number):
   return results;
 }
 
+/** The note/todo is gone for good: drop its attachments, and the files that nothing else refers to. */
+export async function purgeAttachments(c: Ctx, type: OwnerType, ownerId: number) {
+  const { results } = await c.env.DB.prepare("SELECT file_id FROM attachments WHERE owner_type=? AND owner_id=?")
+    .bind(type, ownerId).all<{ file_id: number }>();
+  await clearAttachments(c, type, ownerId);
+  for (const { file_id } of results) {
+    const gone = await c.env.DB.prepare(
+      `DELETE FROM files WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM attachments WHERE file_id=?1)
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE file_id=?1) AND NOT EXISTS (SELECT 1 FROM expenses WHERE file_id=?1) RETURNING r2_key`,
+    ).bind(file_id).first<{ r2_key: string }>();
+    if (gone) await c.env.FILES.delete(gone.r2_key).catch((e) => console.error("purge file", e));
+  }
+}
+
 export async function clearAttachments(c: Ctx, type: OwnerType, ownerId: number) {
   await c.env.DB.prepare("DELETE FROM attachments WHERE owner_type=? AND owner_id=?").bind(type, ownerId).run();
 }

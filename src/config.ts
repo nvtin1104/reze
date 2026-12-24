@@ -22,6 +22,12 @@ export interface Ctx {
   dbOk: boolean;
   /** Run work after the response is sent (ExecutionContext.waitUntil); absent outside a request. */
   bg?: (p: Promise<unknown>) => void;
+  /** Set while a Telegram message is handled (inbox.ts): report a finished write, so a retry never repeats it. */
+  wrote?: (fact: string) => Promise<void>;
+  /** Set while a Telegram message is handled: statements to save in the same transaction as money, so a cut-off can't separate them. */
+  mark?: () => D1PreparedStatement[];
+  /** Set while a Telegram message is handled: it is now in the chat history. */
+  logged?: () => Promise<void>;
 }
 
 export const DEFAULT_PROMPT =
@@ -74,6 +80,7 @@ export const DEFAULTS: Record<string, string> = {
   life_default_wallet: "Tiền mặt",
   life_low_balance_warning: "50000",
   life_monthly_budget: "0",
+  life_category_budgets: "{}", // {"Ăn uống": 2000000}: monthly limit per category
 };
 
 export const SETTING_KEYS = Object.keys(DEFAULTS);

@@ -2,16 +2,17 @@ import { tryManageMessage } from "./ai/actions";
 import { transcribe } from "./ai/audio";
 import { aiCommandReply, aiReply, deliverAiReply, notifyQuotaTg, replyManaged } from "./ai/chat";
 import { afterReply } from "./ai/memory";
-import { isQuotaError } from "./ai/models";
-import { handleReceiptEdit, handleReceiptFollowUp, handleReceiptImage, isNoteCaption } from "./ai/receipt";
+import { aiErrorText, isQuotaError } from "./ai/models";
+import { handleReceiptEdit, handleReceiptFollowUp, handleReceiptImage } from "./ai/receipt";
+import { isNoteCaption } from "./ai/receiptText";
 import { describeImage } from "./ai/vision";
 import { handleCallback, handleCommand, parseCommand } from "./commands";
 import { Ctx, getS, hasAdmin, ownerId, setS, setupDone } from "./config";
+import { acceptUpdate, doneSoFar, finish, Job, track } from "./inbox";
 import { saveMsg } from "./messages";
 import { downloadTg, ingestFile, Ingested, pickFile, sendTgText, TgMsg } from "./telegram";
-import { now } from "./utils";
 
-type Update = {
+export type Update = {
   update_id: number;
   message?: TgMsg;
   callback_query?: { id: string; from: { id: number }; data?: string; message?: TgMsg & { message_id: number } };
@@ -33,8 +34,11 @@ async function imageForVision(c: Ctx, f: Ingested): Promise<ArrayBuffer | null> 
   return readFile(c, f);
 }
 
-/** Personal assistant: only the owner's private chat is ever accepted. */
-export async function handleUpdate(c: Ctx, upd: Update) {
+/**
+ * Personal assistant: only the owner's private chat is ever accepted.
+ * Returns the remaining work for a message that is now safely stored; run it after answering Telegram.
+ */
+export async function handleUpdate(c: Ctx, upd: Update): Promise<(() => Promise<void>) | null> {
   let owner = ownerId(c);
 
   // Setup window (non-IT wizard step 4): the first /start after the admin password exists claims the owner id.
@@ -43,27 +47,48 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     await setS(c, "owner_chat_id", String(m0.chat.id));
     owner = String(m0.chat.id);
     await sendTgText(c, owner, "Đã liên kết bot với tài khoản của bạn. Cứ nhắn bình thường là được.", "system");
-    return;
+    return null;
   }
-  if (!owner) return;
+  if (!owner) return null;
 
   // Strictly personal: any other user, id or group is silently ignored - nothing stored, nothing sent.
   const cb = upd.callback_query;
   if (cb) {
-    if (String(cb.from.id) !== owner || String(cb.message?.chat.id) !== owner) return;
-    await handleCallback(c, { id: cb.id, data: cb.data, message: cb.message && { message_id: cb.message.message_id, chat: cb.message.chat } });
-    return;
+    if (String(cb.from.id) !== owner || String(cb.message?.chat.id) !== owner) return null;
+    return () => handleCallback(c, { id: cb.id, data: cb.data, message: cb.message && { message_id: cb.message.message_id, chat: cb.message.chat } });
   }
   const m = upd.message;
-  if (!m) return;
-  if (m.chat.type !== "private" || String(m.chat.id) !== owner || String(m.from?.id) !== owner) return;
+  if (!m) return null;
+  if (m.chat.type !== "private" || String(m.chat.id) !== owner || String(m.from?.id) !== owner) return null;
 
-  // Atomic per-update dedupe
-  const ins = await c.env.DB.prepare("INSERT OR IGNORE INTO processed_updates(update_id,ts) VALUES(?,?)")
-    .bind(upd.update_id, now()).run();
-  if (!ins.meta.changes) return;
+  const job = await acceptUpdate(c, upd);
+  if (!job) return null;
   const prune = c.env.DB.prepare("DELETE FROM processed_updates WHERE update_id < ?").bind(upd.update_id - 10000).run().catch(() => {});
   if (c.bg) c.bg(prune); else await prune;
+  return () => runJob(c, job);
+}
+
+/** Handle an accepted message to the end; it leaves the inbox only then. */
+export async function runJob(c: Ctx, job: Job): Promise<void> {
+  const owner = ownerId(c);
+  const m = (JSON.parse(job.body) as Update).message;
+  if (!owner || !m) return finish(c, job);
+  if (job.done) {
+    // Cut off between the write and the reply: report it, never write it twice.
+    await sendTgText(c, owner, job.done, "ai");
+    return finish(c, job);
+  }
+  track(c, job);
+  try {
+    await handleMessage(c, owner, m, Boolean(job.logged));
+  } catch (e) {
+    console.error("message", job.update_id, e);
+    await sendTgText(c, owner, (await doneSoFar(c, job)) || aiErrorText(e), "system");
+  }
+  await finish(c, job);
+}
+
+async function handleMessage(c: Ctx, owner: string, m: TgMsg, logged: boolean) {
 
   const own = pickFile(m);
   const got = await ingestFile(c, own, owner);
@@ -107,7 +132,10 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     }
   }
 
-  if (text || fileRow) await saveMsg(c, owner, "in", "telegram", text, fileRow);
+  if ((text || fileRow) && !logged) {
+    await saveMsg(c, owner, "in", "telegram", text, fileRow);
+    await c.logged?.();
+  }
 
   // Slash manage aliases (/nap, /chi, /todo, /help, …).
   if (cmd) {
@@ -202,6 +230,7 @@ export async function handleUpdate(c: Ctx, upd: Update) {
     }
   } catch (e) {
     console.error("ai", e);
-    if (isQuotaError(e)) await notifyQuotaTg(c, owner).catch((err) => console.error("quota notice", err));
+    if (isQuotaError(e)) return notifyQuotaTg(c, owner);
+    throw e; // runJob tells the owner instead of staying silent
   }
 }

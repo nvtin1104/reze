@@ -1,7 +1,18 @@
+import { parseAmount } from "../amount";
+import { api } from "../api";
+import { toast } from "../toast";
 import { CompareBarChart } from "./Charts";
 import { CAT_COLORS, DashboardData, vnd } from "./types";
 
-export function StatsView({ data }: { data: DashboardData }) {
+export function StatsView({ data, onRefresh }: { data: DashboardData; onRefresh: () => void }) {
+  const editLimit = async (category: string, now: number) => {
+    const raw = prompt(`Hạn mức mỗi tháng cho "${category}" (vd: 2tr, nhập 0 để bỏ):`, now ? vnd(now) : "");
+    if (raw === null || !raw.trim()) return;
+    const amount = parseAmount(raw);
+    if (!(amount >= 0)) { toast("Số tiền không hợp lệ. Gõ kiểu 2tr hoặc 2.000.000."); return; }
+    try { await api("/api/life/budget", { method: "PUT", json: { category, amount } }); onRefresh(); }
+    catch (e) { toast("Chưa lưu được: " + (e as Error).message); }
+  };
   const { summary: s } = data;
   const visible = s.categories.filter((c) => c.this_month > 0 || c.prev_month > 0);
 
@@ -28,6 +39,7 @@ export function StatsView({ data }: { data: DashboardData }) {
               <tr>
                 <th>Danh mục</th>
                 <th class="text-right">Tháng {s.month}</th>
+                <th class="text-right">Hạn mức</th>
                 <th class="text-right">% tháng</th>
                 <th class="text-right">Tháng {s.prev_month}</th>
                 <th class="text-right">Chênh lệch</th>
@@ -42,6 +54,11 @@ export function StatsView({ data }: { data: DashboardData }) {
                     {c.category}
                   </td>
                   <td class="whitespace-nowrap text-right font-extrabold">{vnd(c.this_month)}</td>
+                  <td class="whitespace-nowrap text-right">
+                    <button type="button" class="ghost" style="padding:2px 6px;font-size:12px" title="Đặt hạn mức tháng" onClick={() => editLimit(c.category, c.budget)}>
+                      {c.budget ? <span class={c.this_month > c.budget ? "bad" : ""}>{vnd(c.budget)} · {Math.round((c.this_month / c.budget) * 100)}%</span> : "Đặt"}
+                    </button>
+                  </td>
                   <td class="muted whitespace-nowrap text-right">{c.pct}%</td>
                   <td class="muted whitespace-nowrap text-right">{vnd(c.prev_month)}</td>
                   <td class={`whitespace-nowrap text-right font-bold ${c.diff > 0 ? "bad" : c.diff < 0 ? "ok" : "muted"}`}>
@@ -53,6 +70,7 @@ export function StatsView({ data }: { data: DashboardData }) {
               <tr class="life-total">
                 <td>Tổng cộng</td>
                 <td class="text-right">{vnd(s.month_spent)}</td>
+                <td />
                 <td class="text-right">{s.month_spent > 0 ? "100%" : "0%"}</td>
                 <td class="text-right">{vnd(s.prev_month_spent)}</td>
                 <td class={`text-right ${s.month_spent - s.prev_month_spent > 0 ? "bad" : "ok"}`}>

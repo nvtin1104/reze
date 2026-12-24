@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { parseAmount } from "../amount";
 import { api } from "../api";
 import { Icon } from "../Icon";
 import { Expense, todayDate, vnd, Wallet } from "./types";
@@ -7,16 +8,18 @@ export function ExpenseModal({
   initial,
   categories,
   wallets,
+  defaultWalletId,
   onClose,
   onSaved,
 }: {
   initial: Expense | null;
   categories: string[];
   wallets: Wallet[];
+  defaultWalletId: number | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const defaultIncomeWallet = wallets.find((w) => !w.is_debt) || wallets[0];
+  const defaultIncomeWallet = wallets.find((w) => w.id === defaultWalletId) || wallets.find((w) => !w.is_debt) || wallets[0];
   const [kind, setKind] = useState<"expense" | "income">("expense");
   const [f, setF] = useState({
     date: initial?.date || todayDate(),
@@ -26,7 +29,7 @@ export function ExpenseModal({
     qty: String(initial?.qty ?? 1),
     unit: initial?.unit || "lần",
     amount: initial ? String(initial.amount) : "",
-    wallet_id: String(initial?.wallet_id || wallets[0]?.id || ""),
+    wallet_id: String(initial?.wallet_id || defaultWalletId || wallets[0]?.id || ""),
     income_wallet_id: String(defaultIncomeWallet?.id || ""),
     merchant: initial?.merchant || "",
     note: initial?.note || "",
@@ -34,7 +37,7 @@ export function ExpenseModal({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  const numAmt = Number(f.amount.replace(/[.,\s]/g, "")) || 0;
+  const numAmt = parseAmount(f.amount) || 0;
   const numQty = Number(f.qty) || 1;
   const unitPrice = numAmt > 0 && numQty > 0 ? Math.round(numAmt / numQty) : 0;
   const isIncome = !initial && kind === "income";
@@ -135,7 +138,7 @@ export function ExpenseModal({
           <div>
             <label>{isIncome ? "Số tiền thu (VND) *" : "Thành tiền (VND) *"}</label>
             <input
-              placeholder={isIncome ? "5000000" : "45000"}
+              placeholder={isIncome ? "5tr hoặc 5.000.000" : "45k hoặc 45.000"}
               value={f.amount}
               onInput={(e) => setF({ ...f, amount: (e.target as HTMLInputElement).value })}
             />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { fileUrl } from "../api";
+import { useFileUrl } from "../api";
 import { CheckItem, parseChecklist, serializeChecklist } from "../checklist";
 import { Icon } from "../Icon";
 
@@ -38,13 +38,8 @@ export function ColorPicker({ value, onChange }: { value: NoteColor; onChange: (
 
 /** Authenticated image thumbnail that cleans up its object URL on unmount. */
 function KeepImg({ id, name }: ImageThumb) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    let url = "";
-    fileUrl(id).then((u) => { url = u; setSrc(u); }).catch(() => {});
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [id]);
-  return src ? <img src={src} alt={name} loading="lazy" /> : <div class="keep-img-ph" />;
+  const [box, src] = useFileUrl(id);
+  return src ? <img src={src} alt={name} /> : <div ref={box} class="keep-img-ph" />;
 }
 
 /** Google Keep-style image header mosaic on cards (1 full-width or 2-column grid). */

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import { Icon } from "../Icon";
+import { toast } from "../toast";
 import { CAT_COLORS, DashboardData, Expense, vnd } from "./types";
 
 export function ExpensesView({
@@ -31,9 +32,11 @@ export function ExpensesView({
   const totalFiltered = filtered.reduce((s, e) => s + e.amount, 0);
 
   const remove = async (e: Expense) => {
-    if (!confirm(`Xóa khoản ${e.code} (${e.description} - ${vnd(e.amount)})?`)) return;
-    await api(`/api/life/expenses/${e.id}`, { method: "DELETE" });
+    if (e.source === "pay_debt" && !confirm(`Xóa khoản ${e.code} (${e.description} - ${vnd(e.amount)})? Ví trả sau sẽ ghi nợ lại số tiền này.`)) return;
+    try { await api(`/api/life/expenses/${e.id}`, { method: "DELETE" }); }
+    catch (x) { toast("Chưa xóa được: " + (x as Error).message); return; }
     onRefresh();
+    toast(`Đã xóa ${e.code} (${vnd(e.amount)})`, async () => { await api(`/api/life/expenses/${e.id}/restore`, { method: "POST" }); onRefresh(); });
   };
 
   return (

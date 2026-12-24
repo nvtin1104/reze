@@ -240,3 +240,41 @@ CREATE TABLE IF NOT EXISTS expense_chunks (
   vec        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_exp_chunk_eid ON expense_chunks(expense_id);
+
+-- Telegram messages accepted but not finished. The webhook answers Telegram right away and works in the
+-- background, which Cloudflare may cut off after 30s; the cron picks up whatever is still here.
+CREATE TABLE IF NOT EXISTS tg_inbox (
+  update_id INTEGER PRIMARY KEY,
+  body      TEXT NOT NULL,               -- the update as JSON
+  tries     INTEGER NOT NULL DEFAULT 0,
+  lease     INTEGER NOT NULL,            -- being worked on until (unix seconds)
+  logged    INTEGER NOT NULL DEFAULT 0,  -- already in the chat history
+  done      TEXT NOT NULL DEFAULT ''     -- what was written so far: a retry reports it instead of writing twice
+);
+
+-- Failed web password attempts per address
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  ip    TEXT PRIMARY KEY,
+  n     INTEGER NOT NULL,
+  since INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
+CREATE INDEX IF NOT EXISTS idx_login_requests_ip ON login_requests(ip, created);
+
+-- Expenses that repeat every month (rent, internet…), booked by the cron on their day
+CREATE TABLE IF NOT EXISTS recurring_expenses (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  description TEXT NOT NULL,
+  category    TEXT NOT NULL,
+  amount      INTEGER NOT NULL,
+  wallet_id   INTEGER NOT NULL REFERENCES wallets(id),
+  day         INTEGER NOT NULL,            -- 1-31; the last day in shorter months
+  active      INTEGER NOT NULL DEFAULT 1,
+  start_month TEXT NOT NULL                -- first yyyy-mm to book
+);
+-- One row per month booked: its key makes booking the same month twice impossible
+CREATE TABLE IF NOT EXISTS recurring_runs (
+  recurring_id INTEGER NOT NULL,
+  month        TEXT NOT NULL,
+  PRIMARY KEY (recurring_id, month)
+);

@@ -1,6 +1,9 @@
 import { useRef, useState } from "preact/hooks";
+import { parseAmount } from "../amount";
 import { api } from "../api";
 import { Icon } from "../Icon";
+import { toast } from "../toast";
+import { Recurring } from "./Recurring";
 import { DashboardData, todayDate, vnd, Wallet } from "./types";
 
 export function WalletsView({
@@ -13,7 +16,9 @@ export function WalletsView({
   onExportTransfers: () => void;
 }) {
   const { wallets } = data.summary;
-  const normalWallets = wallets.filter((w) => !w.is_debt);
+  // The default wallet comes first: it is what the forms start with.
+  const normalWallets = wallets.filter((w) => !w.is_debt)
+    .sort((a, b) => Number(b.id === data.meta.default_wallet_id) - Number(a.id === data.meta.default_wallet_id));
   const debtWallets = wallets.filter((w) => w.is_debt);
 
   const [tr, setTr] = useState({
@@ -79,7 +84,8 @@ export function WalletsView({
       setWalletErr("Vui lòng nhập tên ví.");
       return;
     }
-    const initVal = Number(wf.initial_balance.replace(/[.,\s]/g, "")) || 0;
+    const initVal = parseAmount(wf.initial_balance.trim() || "0");
+    if (!Number.isFinite(initVal)) { setWalletErr("Số dư đầu không hợp lệ. Gõ kiểu 500k hoặc 500.000."); return; }
     setWalletBusy(true);
     setWalletErr("");
     try {
@@ -117,9 +123,10 @@ export function WalletsView({
   const reconcile = async (w: Wallet) => {
     const raw = prompt(`Đối soát "${w.name}" - nhập số dư THỰC TẾ hiện tại (VND):`, String(w.current_balance));
     if (raw === null) return;
-    const val = Number(raw.replace(/[.,\s]/g, ""));
-    if (!Number.isFinite(val)) return;
-    await api(`/api/life/wallets/${w.id}`, { method: "PUT", json: { actual_balance: val } });
+    const val = parseAmount(raw);
+    if (!Number.isFinite(val)) { toast("Số dư không hợp lệ. Gõ kiểu 500k hoặc 500.000."); return; }
+    try { await api(`/api/life/wallets/${w.id}`, { method: "PUT", json: { actual_balance: val } }); }
+    catch (e) { toast("Chưa đối soát được: " + (e as Error).message); return; }
     onRefresh();
   };
 
@@ -152,7 +159,7 @@ export function WalletsView({
 
   const submitTransfer = async (ev: Event) => {
     ev.preventDefault();
-    const amt = Number(tr.amount.replace(/[.,\s]/g, "")) || 0;
+    const amt = parseAmount(tr.amount) || 0;
     if (amt <= 0) { setErr("Nhập số tiền lớn hơn 0."); return; }
     if (tr.mode === "pay_debt") {
       if (!tr.from_wallet_id || !tr.to_wallet_id) {
@@ -200,9 +207,11 @@ export function WalletsView({
   };
 
   const removeTransfer = async (id: number) => {
-    if (!confirm("Xóa giao dịch nạp/rút này? (Nếu là lệnh chuyển 2 ví sẽ xóa cả cặp)")) return;
-    await api(`/api/life/transfers/${id}`, { method: "DELETE" });
+    if (!confirm("Xóa giao dịch nạp/rút này? (Lệnh chuyển 2 ví sẽ xóa cả cặp; lệnh trả nợ sẽ xóa luôn khoản chi trả nợ)")) return;
+    try { await api(`/api/life/transfers/${id}`, { method: "DELETE" }); }
+    catch (e) { toast("Chưa xóa được: " + (e as Error).message); return; }
     onRefresh();
+    toast("Đã xóa giao dịch ví", async () => { await api(`/api/life/transfers/${id}/restore`, { method: "POST" }); onRefresh(); });
   };
 
   return (
@@ -392,7 +401,7 @@ export function WalletsView({
           )}
           <div>
             <label>Số tiền (VND)</label>
-            <input placeholder="500000" value={tr.amount} onInput={(e) => setTr({ ...tr, amount: (e.target as HTMLInputElement).value })} />
+            <input placeholder="500k hoặc 500.000" value={tr.amount} onInput={(e) => setTr({ ...tr, amount: (e.target as HTMLInputElement).value })} />
           </div>
           <div>
             <label>Ngày</label>
@@ -413,6 +422,8 @@ export function WalletsView({
           </button>
         </div>
       </form>
+
+      <Recurring data={data} />
 
       <div class="life-card overflow-hidden">
         <div class="flex items-center justify-between border-b border-dashed border-[var(--line)] px-4 py-2.5">

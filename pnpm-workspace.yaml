@@ -2,3 +2,6 @@
 allowBuilds:
   esbuild: true
   workerd: true
+# vite-prerender-plugin (via @preact/preset-vite) still asks for a version whose dependencies have known holes.
+overrides:
+  node-html-parser: ^9.0.23

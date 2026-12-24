@@ -1,4 +1,4 @@
-import { attach, AttachRow, clearAttachments, listAttachments } from "./attachments";
+import { attach, AttachRow, listAttachments, purgeAttachments } from "./attachments";
 import { Ctx, getS } from "./config";
 import { dropNoteIndex, indexNote } from "./ai/rag";
 import { now, nowMs } from "./utils";
@@ -111,18 +111,19 @@ export async function restoreNote(c: Ctx, id: number): Promise<boolean> {
 
 export async function purgeNote(c: Ctx, id: number) {
   await c.env.DB.prepare("DELETE FROM notes WHERE id=?").bind(id).run();
-  await clearAttachments(c, "note", id);
+  await purgeAttachments(c, "note", id);
   await dropNoteIndex(c, id);
 }
 
 export async function loadImageMap(c: Ctx, ownerType: "note" | "todo", ids: number[]): Promise<Map<number, ImageThumb[]>> {
   const map = new Map<number, ImageThumb[]>();
   if (!ids.length) return map;
+  // One JSON parameter: D1 takes at most 100 bound parameters, a list can hold more rows than that.
   const { results } = await c.env.DB.prepare(
     `SELECT a.owner_id, f.id, f.name FROM attachments a JOIN files f ON f.id=a.file_id
-     WHERE a.owner_type=? AND f.mime LIKE 'image/%' AND a.owner_id IN (${ids.map(() => "?").join(",")})
+     WHERE a.owner_type=? AND f.mime LIKE 'image/%' AND a.owner_id IN (SELECT value FROM json_each(?))
      ORDER BY a.id ASC`,
-  ).bind(ownerType, ...ids).all<{ owner_id: number; id: number; name: string }>();
+  ).bind(ownerType, JSON.stringify(ids)).all<{ owner_id: number; id: number; name: string }>();
   for (const r of results) {
     const arr = map.get(r.owner_id) ?? [];
     if (arr.length < 4) arr.push({ id: r.id, name: r.name });

@@ -1,16 +1,17 @@
 import { botToken, Ctx } from "./config";
 import { MsgRow, saveMsg } from "./messages";
-import { guessMime, now, safeName } from "./utils";
+import { guessMime, now, randomToken, safeName } from "./utils";
 
 export const MAX_FILE = 20 * 1024 * 1024; // Telegram getFile limit
 export const ALLOWED_UPDATES = ["message", "callback_query"];
 
 export type TgResult = { ok: boolean; result?: any; description?: string };
 
-export async function tg(c: Ctx, method: string, body?: BodyInit, json_?: unknown): Promise<TgResult> {
+export async function tg(c: Ctx, method: string, body?: BodyInit, json_?: unknown, headers?: Record<string, string>): Promise<TgResult> {
   const token = botToken(c);
   if (!token) return { ok: false, description: "Chưa có BOT_TOKEN" };
   const init: RequestInit = { method: "POST" };
+  if (headers) init.headers = headers;
   if (body) init.body = body;
   else if (json_) {
     init.body = JSON.stringify(json_);
@@ -18,6 +19,31 @@ export async function tg(c: Ctx, method: string, body?: BodyInit, json_?: unknow
   }
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, init);
   return (await res.json()) as TgResult;
+}
+
+/** Files above this are streamed: a Worker has 128MB, and a form needs a second copy of the file. */
+export const STREAM_ABOVE = 10 * 1024 * 1024;
+
+/** sendDocument for a file already in R2, without loading it into memory. */
+export async function streamDocument(c: Ctx, chat: string, key: string, name: string, mime: string, caption = ""): Promise<TgResult> {
+  const obj = await c.env.FILES.get(key);
+  if (!obj) return { ok: false, description: "Không tìm thấy tệp" };
+  const mark = `reze${randomToken(24)}`;
+  const field = (n: string, v: string) => `--${mark}\r\ncontent-disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+  const enc = new TextEncoder();
+  const head = enc.encode(field("chat_id", chat) + (caption ? field("caption", caption.slice(0, 1024)) : "")
+    + `--${mark}\r\ncontent-disposition: form-data; name="document"; filename="${name.replace(/["\r\n]/g, "_")}"\r\ncontent-type: ${mime.replace(/[\r\n]/g, "")}\r\n\r\n`);
+  const tail = enc.encode(`\r\n--${mark}--\r\n`);
+  const { readable, writable } = new FixedLengthStream(head.length + obj.size + tail.length);
+  const part = async (b: Uint8Array) => { const w = writable.getWriter(); await w.write(b); w.releaseLock(); };
+  const pump = (async () => {
+    await part(head);
+    await obj.body.pipeTo(writable, { preventClose: true });
+    await part(tail);
+    await writable.close();
+  })();
+  pump.catch((e) => console.error("stream document", e));
+  return tg(c, "sendDocument", readable, undefined, { "content-type": `multipart/form-data; boundary=${mark}` });
 }
 
 export type InlineKeyboard = { text: string; callback_data: string }[][];
@@ -219,9 +245,10 @@ export async function ingestFile(c: Ctx, f: Picked | undefined, owner: string): 
 
 /** Send a stored file (R2) to the owner: photos as photos, everything else as documents. */
 export async function sendStoredFile(c: Ctx, chat: string, fileId: number, caption = ""): Promise<boolean> {
-  const row = await c.env.DB.prepare("SELECT r2_key,name,mime FROM files WHERE id=?")
-    .bind(fileId).first<{ r2_key: string; name: string; mime: string }>();
+  const row = await c.env.DB.prepare("SELECT r2_key,name,mime,size FROM files WHERE id=?")
+    .bind(fileId).first<{ r2_key: string; name: string; mime: string; size: number }>();
   if (!row) return false;
+  if (row.size > STREAM_ABOVE) return (await streamDocument(c, chat, row.r2_key, row.name, row.mime, caption)).ok;
   const obj = await c.env.FILES.get(row.r2_key);
   if (!obj) return false;
   const buf = await obj.arrayBuffer();

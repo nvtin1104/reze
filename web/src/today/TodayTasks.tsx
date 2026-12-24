@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { Icon } from "../Icon";
+import { toast } from "../toast";
 import { burstConfetti, haptic } from "./confetti";
 
 export type TodayTodo = {
@@ -32,9 +33,10 @@ export function TodayTasks({
     setCollapsing(t.id);
     try {
       await api(`/api/todos/${t.id}`, { method: "PUT", json: { done: true } });
-      setTimeout(() => onChange(), 320);
-    } catch {
+      setTimeout(() => { setCollapsing(null); onChange(); }, 320);
+    } catch (e) {
       setCollapsing(null);
+      toast("Chưa lưu được: " + (e as Error).message);
     }
   };
 
@@ -85,16 +87,19 @@ export function TaskDetail({
       await api(`/api/todos/${todo.id}`, { method: "PUT", json: { title: title.trim() || todo.title, priority } });
       onChanged();
       onClose();
+    } catch (e) {
+      toast("Chưa lưu được: " + (e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async () => {
-    if (!confirm("Xóa công việc này?")) return;
-    await api(`/api/todos/${todo.id}`, { method: "DELETE" });
+    try { await api(`/api/todos/${todo.id}`, { method: "DELETE" }); }
+    catch (e) { toast("Chưa xóa được: " + (e as Error).message); return; }
     onChanged();
     onClose();
+    toast(`Đã xóa "${todo.title}"`, async () => { await api(`/api/todos/${todo.id}/restore`, { method: "POST" }); onChanged(); });
   };
 
   return (

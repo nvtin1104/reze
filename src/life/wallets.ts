@@ -1,7 +1,7 @@
-import { fuzzyMatchWalletHint, normalizeManageText } from "../ai/typo";
-import { Ctx, getS } from "../config";
-import { now, randomToken } from "../utils";
-import { createExpenses } from "./expenses";
+import { fuzzyMatchWalletHint, normalizeManageText, walletNameOverlap } from "../ai/typo";
+import { Ctx, getS, setS } from "../config";
+import { InputError, now, randomToken } from "../utils";
+import { createExpenses, debtGroup, deleteExpense, restoreExpense, repaymentOf } from "./expenses";
 import { ExpenseRow, fmtVnd, localNowParts, WalletBalance, WalletTransfer } from "./types";
 
 export async function listWalletBalances(c: Ctx): Promise<WalletBalance[]> {
@@ -73,6 +73,10 @@ export async function updateWallet(
   await c.env.DB.prepare("UPDATE wallets SET name=?, is_debt=?, initial_balance=?, aliases=? WHERE id=?")
     .bind(name, isDebt, initialBalance, aliases, id)
     .run();
+  // The default wallet is stored by name: keep pointing at the same one.
+  if (name !== cur.name && getS(c, "life_default_wallet").trim().toLowerCase() === cur.name.toLowerCase()) {
+    await setS(c, "life_default_wallet", name);
+  }
   return getWalletById(c, id);
 }
 
@@ -97,6 +101,9 @@ export async function deleteWallet(c: Ctx, id: number): Promise<{ ok: boolean; e
       error: `Ví "${cur.name}" đang có ${expCnt?.n ?? 0} khoản chi và ${trCnt?.n ?? 0} giao dịch nạp/rút. Hãy xóa giao dịch trước khi xóa ví.`,
     };
   }
+
+  const fixed = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM recurring_expenses WHERE wallet_id=?").bind(id).first<{ n: number }>().catch(() => null);
+  if (fixed?.n) return { ok: false, error: `Ví "${cur.name}" đang dùng cho ${fixed.n} khoản chi cố định. Hãy xóa các khoản đó trước.` };
 
   // Remove soft-deleted rows referencing this wallet to satisfy foreign key constraints
   await c.env.DB.prepare("DELETE FROM expenses WHERE wallet_id=? AND deleted_ms IS NOT NULL").bind(id).run();
@@ -141,8 +148,10 @@ export function matchWallet(wallets: WalletBalance[], hint: string): WalletBalan
       } catch { /* ignore bad aliases json */ }
     }
     pairs.sort((a, b) => b.alias.length - a.alias.length);
+    const named = pairs.find((p) => p.alias === low);
+    if (named) return named.wallet;
     for (const p of pairs) {
-      if (low === p.alias || low.includes(p.alias) || p.alias.includes(low)) return p.wallet;
+      if (walletNameOverlap(low, p.alias)) return p.wallet;
     }
 
     const fuzzy = fuzzyMatchWalletHint(cand, wallets);
@@ -155,6 +164,12 @@ export function matchWallet(wallets: WalletBalance[], hint: string): WalletBalan
     return wallets.find((w) => /tiền\s*mặt/i.test(w.name)) ?? null;
   }
   return null;
+}
+
+export class UnknownWalletError extends InputError {
+  constructor(name: string, wallets: WalletBalance[]) {
+    super(`Em không thấy ví "${name}". Đang có: ${wallets.map((w) => w.name).join(", ")}.`);
+  }
 }
 
 export type ResolvedWallet = WalletBalance & { created?: boolean };
@@ -180,7 +195,7 @@ export async function resolveWallet(
       const created = await createWallet(c, { name, initial_balance: 0 });
       return { ...created, created: true };
     }
-    if (opts?.strict) throw new Error(`Không thấy ví "${hint.trim()}".`);
+    if (opts?.strict) throw new UnknownWalletError(hint.trim(), wallets);
   }
 
   if (!wallets.length) throw new Error("Chưa có ví nào trong CSDL (cần chạy migration 0002_life.sql)");
@@ -214,6 +229,10 @@ export async function checkSpendBalances(c: Ctx, spendByWalletId: Map<number, nu
   return warnings;
 }
 
+const transferInsert = (c: Ctx, date: string, walletId: number, amount: number, group: string, note: string, ts: number) =>
+  c.env.DB.prepare("INSERT INTO wallet_transfers(date,wallet_id,amount,transfer_group,note,ts) VALUES(?,?,?,?,?,?)")
+    .bind(date, walletId, amount, group, note, ts);
+
 /** Record a single deposit/income/adjustment, or a paired transfer between two wallets. */
 export async function recordTransfer(
   c: Ctx,
@@ -226,30 +245,19 @@ export async function recordTransfer(
   },
 ): Promise<{ transfers: WalletTransfer[]; wallets: WalletBalance[] }> {
   const amt = Math.round(Math.abs(input.amount));
-  if (!amt) throw new Error("Số tiền phải lớn hơn 0");
+  if (!amt) throw new InputError("Số tiền phải lớn hơn 0");
   const date = input.date || localNowParts(c).date;
   const ts = now();
   const note = (input.note ?? "").trim();
   const group = input.from_wallet_id && input.to_wallet_id ? `tr_${randomToken(8)}` : "";
-  const createdIds: number[] = [];
+  if (group && input.from_wallet_id === input.to_wallet_id) throw new Error("Ví nguồn và ví đích phải khác nhau");
 
-  if (input.from_wallet_id) {
-    const r = await c.env.DB.prepare(
-      "INSERT INTO wallet_transfers(date,wallet_id,amount,transfer_group,note,ts) VALUES(?,?,?,?,?,?)",
-    )
-      .bind(date, input.from_wallet_id, -amt, group, note, ts)
-      .run();
-    createdIds.push(r.meta.last_row_id as number);
-  }
-  if (input.to_wallet_id) {
-    const r = await c.env.DB.prepare(
-      "INSERT INTO wallet_transfers(date,wallet_id,amount,transfer_group,note,ts) VALUES(?,?,?,?,?,?)",
-    )
-      .bind(date, input.to_wallet_id, amt, group, note, ts)
-      .run();
-    createdIds.push(r.meta.last_row_id as number);
-  }
-  if (!createdIds.length) throw new Error("Cần ít nhất một ví nguồn hoặc ví đích");
+  // Both halves in one transaction: money never leaves one wallet without reaching the other.
+  const stmts: D1PreparedStatement[] = [];
+  if (input.from_wallet_id) stmts.push(transferInsert(c, date, input.from_wallet_id, -amt, group, note, ts));
+  if (input.to_wallet_id) stmts.push(transferInsert(c, date, input.to_wallet_id, amt, group, note, ts));
+  if (!stmts.length) throw new InputError("Cần ít nhất một ví nguồn hoặc ví đích");
+  const createdIds = (await c.env.DB.batch([...stmts, ...(c.mark?.() ?? [])])).slice(0, stmts.length).map((r) => r.meta.last_row_id as number);
 
   const { results } = await c.env.DB.prepare(
     `SELECT t.*, w.name AS wallet_name FROM wallet_transfers t JOIN wallets w ON w.id = t.wallet_id
@@ -263,8 +271,9 @@ export async function recordTransfer(
 
 /** Record a reconciliation adjustment ("đối soát số dư") so wallet balance matches actualAmount. */
 export async function reconcileWallet(c: Ctx, walletId: number, actualAmount: number, date?: string): Promise<{ diff: number; wallet: WalletBalance }> {
+  if (!Number.isFinite(actualAmount)) throw new InputError("Số dư không hợp lệ");
   const w = await getWalletById(c, walletId);
-  if (!w) throw new Error("Không tìm thấy ví");
+  if (!w) throw new InputError("Không tìm thấy ví");
   const diff = Math.round(actualAmount) - w.current_balance;
   if (diff !== 0) {
     await c.env.DB.prepare(
@@ -301,6 +310,9 @@ export async function deleteTransfer(c: Ctx, id: number): Promise<boolean> {
     .bind(id)
     .first<{ id: number; transfer_group: string }>();
   if (!row) return false;
+  // The debt side of a repayment: undo the whole repayment, cash side included.
+  const repayment = await repaymentOf(c, id);
+  if (repayment) return deleteExpense(c, repayment);
   const ts = Date.now();
   if (row.transfer_group) {
     await c.env.DB.prepare("UPDATE wallet_transfers SET deleted_ms=? WHERE transfer_group=?").bind(ts, row.transfer_group).run();
@@ -310,10 +322,24 @@ export async function deleteTransfer(c: Ctx, id: number): Promise<boolean> {
   return true;
 }
 
+/** Undo deleteTransfer, with everything that was deleted along with it. */
+export async function restoreTransfer(c: Ctx, id: number): Promise<boolean> {
+  const row = await c.env.DB.prepare("SELECT transfer_group, amount, deleted_ms FROM wallet_transfers WHERE id=? AND deleted_ms IS NOT NULL")
+    .bind(id).first<{ transfer_group: string; amount: number; deleted_ms: number }>();
+  if (!row) return false;
+  const paid = await c.env.DB.prepare("SELECT id FROM expenses WHERE source='pay_debt' AND deleted_ms=? AND amount=?")
+    .bind(row.deleted_ms, row.amount).first<{ id: number }>();
+  if (paid) return restoreExpense(c, paid.id);
+  await c.env.DB.prepare("UPDATE wallet_transfers SET deleted_ms=NULL WHERE id=? OR (transfer_group<>'' AND transfer_group=? AND deleted_ms=?)")
+    .bind(id, row.transfer_group, row.deleted_ms).run();
+  return true;
+}
+
 /**
  * Pay down a BNPL / credit (is_debt) wallet from a cash wallet.
  * Records an expense on the source wallet (source=pay_debt) and a one-sided
- * credit transfer into the debt wallet so balances and the expense log stay correct.
+ * credit transfer into the debt wallet, saved together and linked (debtGroup), so editing or
+ * deleting either one keeps both wallets correct.
  */
 export async function payDebt(
   c: Ctx,
@@ -326,7 +352,7 @@ export async function payDebt(
   },
 ): Promise<{ expense: ExpenseRow; transfers: WalletTransfer[]; wallets: WalletBalance[] }> {
   const amt = Math.round(Math.abs(input.amount));
-  if (!amt) throw new Error("Số tiền phải lớn hơn 0");
+  if (!amt) throw new InputError("Số tiền phải lớn hơn 0");
   if (input.from_wallet_id === input.to_wallet_id) throw new Error("Ví nguồn và ví nợ phải khác nhau");
 
   const fromW = await getWalletById(c, input.from_wallet_id);
@@ -349,16 +375,14 @@ export async function payDebt(
     merchant: toW.name,
     source: "pay_debt",
     note,
-  }]);
+  }], ([code]) => [transferInsert(c, date, toW.id, amt, debtGroup(code), note, now())]);
   if (!expense) throw new Error("Không tạo được khoản chi trả nợ");
 
-  const { transfers, wallets } = await recordTransfer(c, {
-    date,
-    from_wallet_id: null,
-    to_wallet_id: toW.id,
-    amount: amt,
-    note,
-  });
+  const { results: transfers } = await c.env.DB.prepare(
+    `SELECT t.*, w.name AS wallet_name FROM wallet_transfers t JOIN wallets w ON w.id = t.wallet_id
+     WHERE t.transfer_group = ? AND t.deleted_ms IS NULL`,
+  ).bind(debtGroup(expense.code)).all<WalletTransfer>();
+  const wallets = await listWalletBalances(c);
 
   return { expense, transfers, wallets };
 }

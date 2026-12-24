@@ -1,7 +1,7 @@
 import { dropExpenseIndex, indexExpense } from "../ai/rag";
 import { Ctx } from "../config";
 import { now } from "../utils";
-import { EXPENSE_CATEGORIES, ExpenseRow, localNowParts, nextCode, normalizeCategory } from "./types";
+import { EXPENSE_CATEGORIES, codeFor, ExpenseRow, lastCodeNumber, localNowParts, normalizeCategory } from "./types";
 
 export type NewExpenseInput = {
   date?: string;
@@ -41,58 +41,105 @@ export async function findDuplicateExpenses(
   return dups;
 }
 
-export async function createExpenses(c: Ctx, items: NewExpenseInput[]): Promise<ExpenseRow[]> {
+/**
+ * Save expenses in one transaction: a receipt is stored whole or not at all.
+ * `also` adds statements that must succeed or fail together with them (they get the new codes).
+ */
+export async function createExpenses(
+  c: Ctx,
+  items: NewExpenseInput[],
+  also?: (codes: string[]) => D1PreparedStatement[],
+): Promise<ExpenseRow[]> {
   if (!items.length) return [];
-  const loc = localNowParts(c);
-  const firstDate = items[0].date || loc.date;
-  const receiptCode = items.length > 1 ? await nextCode(c, "receipt_code", "HD", firstDate) : "";
-  const ts = now();
-  const created: ExpenseRow[] = [];
-
-  for (const item of items) {
-    const date = item.date || loc.date;
-    const time = item.time ?? loc.time;
-    const category = normalizeCategory(item.category);
-    const qty = item.qty && item.qty > 0 ? item.qty : 1;
-    const unit = (item.unit || "lần").trim();
-    const amount = Math.round(Math.abs(item.amount));
-    const unitPrice = Math.round(amount / qty);
-    const code = await nextCode(c, "code", "CT", date);
-
-    const r = await c.env.DB.prepare(
-      `INSERT INTO expenses(code,date,time,category,description,qty,unit,unit_price,amount,wallet_id,merchant,receipt_code,source,file_id,note,ts)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    )
-      .bind(
-        code,
-        date,
-        time,
-        category,
-        item.description.trim(),
-        qty,
-        unit,
-        unitPrice,
-        amount,
-        item.wallet_id,
-        (item.merchant ?? "").trim(),
-        receiptCode,
-        item.source ?? "text",
-        item.file_id ?? null,
-        (item.note ?? "").trim(),
-        ts,
-      )
-      .run();
-
-    const id = r.meta.last_row_id as number;
-    const row = await getExpense(c, id);
-    if (row) {
-      created.push(row);
-      const idx = indexExpense(c, row).catch((e) => console.error("indexExpense", e));
-      if (c.bg) c.bg(idx); else await idx;
+  let ids: number[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const { codes, stmts } = await expenseInserts(c, items);
+    try {
+      const res = await c.env.DB.batch([...stmts, ...(also?.(codes) ?? []), ...(c.mark?.() ?? [])]);
+      ids = res.slice(0, stmts.length).map((r) => r.meta.last_row_id as number);
+      break;
+    } catch (e) {
+      // Another message took the same code in between: number them again.
+      if (attempt >= 8 || !/UNIQUE constraint failed: expenses\.code/i.test(String((e as Error)?.message ?? e))) throw e;
     }
+  }
+
+  const created: ExpenseRow[] = [];
+  for (const id of ids) {
+    const row = await getExpense(c, id);
+    if (!row) continue;
+    created.push(row);
+    const idx = indexExpense(c, row).catch((e) => console.error("indexExpense", e));
+    if (c.bg) c.bg(idx); else await idx;
   }
   return created;
 }
+
+async function expenseInserts(c: Ctx, items: NewExpenseInput[]): Promise<{ codes: string[]; stmts: D1PreparedStatement[] }> {
+  const loc = localNowParts(c);
+  const ts = now();
+  const firstDate = items[0].date || loc.date;
+  const receiptCode = items.length > 1 ? codeFor("HD", firstDate, (await lastCodeNumber(c, "receipt_code", "HD", firstDate)) + 1) : "";
+  const last = new Map<string, number>();
+  const codes: string[] = [];
+  const stmts: D1PreparedStatement[] = [];
+
+  for (const item of items) {
+    const date = item.date || loc.date;
+    const n = (last.get(date) ?? (await lastCodeNumber(c, "code", "CT", date))) + 1;
+    last.set(date, n);
+    const code = codeFor("CT", date, n);
+    const qty = item.qty && item.qty > 0 ? item.qty : 1;
+    const amount = Math.round(Math.abs(item.amount));
+    codes.push(code);
+    stmts.push(c.env.DB.prepare(
+      `INSERT INTO expenses(code,date,time,category,description,qty,unit,unit_price,amount,wallet_id,merchant,receipt_code,source,file_id,note,ts)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).bind(
+      code,
+      date,
+      item.time ?? loc.time,
+      normalizeCategory(item.category),
+      item.description.trim(),
+      qty,
+      (item.unit || "lần").trim(),
+      Math.round(amount / qty),
+      amount,
+      item.wallet_id,
+      (item.merchant ?? "").trim(),
+      receiptCode,
+      item.source ?? "text",
+      item.file_id ?? null,
+      (item.note ?? "").trim(),
+      ts,
+    ));
+  }
+  return { codes, stmts };
+}
+
+// ---------- debt repayments: one expense (cash out) + one transfer (debt down) ----------
+
+/** `transfer_group` of the transfer that belongs to the repayment expense `code`. */
+export const debtGroup = (code: string) => `debt:${code}`;
+
+/**
+ * Rows saved before the group existed are recognised by what payDebt wrote on both:
+ * same day, amount and note, within seconds of each other.
+ */
+const SAME_PAYMENT = `(t.transfer_group = 'debt:' || e.code
+  OR (t.transfer_group = '' AND t.amount = e.amount AND t.date = e.date AND t.note = e.note AND ABS(t.ts - e.ts) <= 5))`;
+
+async function debtPair(c: Ctx, by: "e.id" | "t.id", id: number): Promise<{ expense_id: number; transfer_id: number } | null> {
+  return c.env.DB.prepare(
+    `SELECT e.id AS expense_id, t.id AS transfer_id
+     FROM expenses e JOIN wallet_transfers t ON ${SAME_PAYMENT} JOIN wallets w ON w.id = t.wallet_id
+     WHERE ${by} = ? AND e.source = 'pay_debt' AND e.deleted_ms IS NULL AND t.deleted_ms IS NULL AND t.amount > 0
+     ORDER BY t.transfer_group DESC, (w.name = e.merchant) DESC, t.id LIMIT 1`,
+  ).bind(id).first();
+}
+
+/** The repayment expense a transfer belongs to, if any. */
+export const repaymentOf = async (c: Ctx, transferId: number) => (await debtPair(c, "t.id", transferId))?.expense_id ?? null;
 
 /** Preset categories plus any names already stored on expenses. */
 export async function listCategoryNames(c: Ctx): Promise<string[]> {
@@ -134,7 +181,7 @@ export async function listExpenses(
     where.push("e.category = ?");
     binds.push(opts.category);
   }
-  binds.push(Math.min(500, opts?.limit ?? 100));
+  binds.push(Math.min(2000, opts?.limit ?? 100));
   const { results } = await c.env.DB.prepare(
     `SELECT e.*, w.name AS wallet_name FROM expenses e JOIN wallets w ON w.id = e.wallet_id
      WHERE ${where.join(" AND ")} ORDER BY e.date DESC, e.id DESC LIMIT ?`,
@@ -166,8 +213,13 @@ export async function updateExpense(
   const amount = patch.amount !== undefined ? Math.round(Math.abs(patch.amount)) : cur.amount;
   const unitPrice = Math.round(amount / qty);
   const category = patch.category ? normalizeCategory(patch.category) : cur.category;
+  const pair = cur.source === "pay_debt" ? await debtPair(c, "e.id", cur.id) : null;
+  if (cur.source === "pay_debt" && patch.wallet_id && patch.wallet_id !== cur.wallet_id) {
+    const w = await c.env.DB.prepare("SELECT is_debt FROM wallets WHERE id=?").bind(patch.wallet_id).first<{ is_debt: number }>();
+    if (!w || w.is_debt) throw new Error("Khoản trả nợ phải lấy từ ví thường (không phải ví trả sau)");
+  }
 
-  await c.env.DB.prepare(
+  const stmts = [c.env.DB.prepare(
     `UPDATE expenses SET date=?, time=?, category=?, description=?, qty=?, unit=?, unit_price=?, amount=?, wallet_id=?, merchant=?, note=?
      WHERE id=?`,
   )
@@ -184,8 +236,13 @@ export async function updateExpense(
       (patch.merchant ?? cur.merchant).trim(),
       (patch.note ?? cur.note).trim(),
       cur.id,
-    )
-    .run();
+    )];
+  // The debt side follows, and gets the explicit link if it was an older row.
+  if (pair) {
+    stmts.push(c.env.DB.prepare("UPDATE wallet_transfers SET amount=?, date=?, transfer_group=? WHERE id=?")
+      .bind(amount, patch.date ?? cur.date, debtGroup(cur.code), pair.transfer_id));
+  }
+  await c.env.DB.batch(stmts);
 
   const updated = await getExpense(c, cur.id);
   if (updated) {
@@ -195,10 +252,35 @@ export async function updateExpense(
   return updated;
 }
 
+/** Undo a delete. A repayment gets its debt side back too: both were deleted at the same moment. */
+export async function restoreExpense(c: Ctx, id: number): Promise<boolean> {
+  const row = await c.env.DB.prepare("SELECT amount, source, deleted_ms FROM expenses WHERE id=? AND deleted_ms IS NOT NULL")
+    .bind(id).first<{ amount: number; source: string; deleted_ms: number }>();
+  if (!row) return false;
+  const stmts = [c.env.DB.prepare("UPDATE expenses SET deleted_ms=NULL WHERE id=?").bind(id)];
+  if (row.source === "pay_debt") {
+    stmts.push(c.env.DB.prepare(
+      "UPDATE wallet_transfers SET deleted_ms=NULL WHERE id=(SELECT id FROM wallet_transfers WHERE deleted_ms=? AND amount=? LIMIT 1)",
+    ).bind(row.deleted_ms, row.amount));
+  }
+  await c.env.DB.batch(stmts);
+  const back = await getExpense(c, id);
+  if (back) {
+    const idx = indexExpense(c, back).catch((e) => console.error("indexExpense", e));
+    if (c.bg) c.bg(idx); else await idx;
+  }
+  return true;
+}
+
 export async function deleteExpense(c: Ctx, idOrCode: number | string): Promise<boolean> {
   const cur = await getExpense(c, idOrCode);
   if (!cur) return false;
-  await c.env.DB.prepare("UPDATE expenses SET deleted_ms=? WHERE id=?").bind(Date.now(), cur.id).run();
+  const pair = cur.source === "pay_debt" ? await debtPair(c, "e.id", cur.id) : null;
+  const ms = Date.now();
+  const stmts = [c.env.DB.prepare("UPDATE expenses SET deleted_ms=? WHERE id=?").bind(ms, cur.id)];
+  // Undoing a repayment also puts the debt back.
+  if (pair) stmts.push(c.env.DB.prepare("UPDATE wallet_transfers SET deleted_ms=? WHERE id=?").bind(ms, pair.transfer_id));
+  await c.env.DB.batch(stmts);
   await dropExpenseIndex(c, cur.id).catch(() => {});
   return true;
 }

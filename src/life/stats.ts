@@ -1,5 +1,5 @@
-import { Ctx, getS } from "../config";
-import { EXPENSE_CATEGORIES, localNowParts, prevMonth, WalletBalance } from "./types";
+import { Ctx, getS, setS } from "../config";
+import { EXPENSE_CATEGORIES, fmtVnd, localNowParts, normalizeCategory, prevMonth, WalletBalance } from "./types";
 import { listWalletBalances } from "./wallets";
 
 export type CategoryStat = {
@@ -9,6 +9,8 @@ export type CategoryStat = {
   diff: number;
   pct: number;
   tx_count: number;
+  /** Monthly limit, 0 = none. */
+  budget: number;
 };
 
 export type DailyPoint = { date: string; amount: number };
@@ -29,6 +31,36 @@ export type LifeSummary = {
   monthly_trend: MonthlyPoint[];
   wallets: WalletBalance[];
 };
+
+export function categoryBudgets(c: Ctx): Record<string, number> {
+  try {
+    const o = JSON.parse(getS(c, "life_category_budgets") || "{}") as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(o).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
+  } catch {
+    return {};
+  }
+}
+
+/** Set a category's monthly limit; 0 removes it. */
+export async function setCategoryBudget(c: Ctx, category: string, amount: number): Promise<void> {
+  const all = categoryBudgets(c);
+  const name = normalizeCategory(category);
+  if (amount > 0) all[name] = Math.round(amount); else delete all[name];
+  await setS(c, "life_category_budgets", JSON.stringify(all));
+}
+
+/** A sentence to add after booking when this month's limit for the category is nearly used or passed; "" otherwise. */
+export async function budgetWarning(c: Ctx, e: { category: string; date: string }): Promise<string> {
+  const limit = categoryBudgets(c)[e.category];
+  if (!limit || e.date.slice(0, 7) !== localNowParts(c).month) return "";
+  const r = await c.env.DB.prepare(
+    "SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE deleted_ms IS NULL AND IFNULL(source,'')!='pay_debt' AND category=? AND substr(date,1,7)=?",
+  ).bind(e.category, e.date.slice(0, 7)).first<{ s: number }>();
+  const spent = r?.s ?? 0;
+  if (spent > limit) return ` Tháng này mục ${e.category} đã vượt hạn mức ${fmtVnd(spent - limit)} (${fmtVnd(spent)} trên ${fmtVnd(limit)}).`;
+  if (spent >= limit * 0.8) return ` Mục ${e.category} tháng này còn ${fmtVnd(limit - spent)} trong hạn mức ${fmtVnd(limit)}.`;
+  return "";
+}
 
 export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSummary> {
   const loc = localNowParts(c);
@@ -67,6 +99,7 @@ export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSum
   const thisMap = new Map(catThis.results.map((r) => [r.category, r]));
   const prevMap = new Map(catPrev.results.map((r) => [r.category, r.s]));
 
+  const budgets = categoryBudgets(c);
   const statFor = (cat: string): CategoryStat => {
     const curRow = thisMap.get(cat);
     const tm = curRow?.s ?? 0;
@@ -78,16 +111,17 @@ export async function getLifeSummary(c: Ctx, monthOpt?: string): Promise<LifeSum
       diff: tm - pm,
       pct: monthSpent > 0 ? Math.round((tm / monthSpent) * 1000) / 10 : 0,
       tx_count: curRow?.n ?? 0,
+      budget: budgets[cat] ?? 0,
     };
   };
   const known = new Set<string>(EXPENSE_CATEGORIES);
   const categories: CategoryStat[] = EXPENSE_CATEGORIES.map(statFor);
-  const extra = [...new Set([...thisMap.keys(), ...prevMap.keys()])]
+  const extra = [...new Set([...thisMap.keys(), ...prevMap.keys(), ...Object.keys(budgets)])]
     .filter((cat) => cat && !known.has(cat))
     .sort((a, b) => a.localeCompare(b, "vi"));
   for (const cat of extra) {
     const row = statFor(cat);
-    if (row.this_month > 0 || row.prev_month > 0) categories.push(row);
+    if (row.this_month > 0 || row.prev_month > 0 || row.budget > 0) categories.push(row);
   }
 
   // Average per day: elapsed days for current month, or full days for past months

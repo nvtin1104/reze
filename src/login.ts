@@ -10,7 +10,6 @@
 // Only the owner's private chat can confirm (bot.ts drops everything else), the code lets the owner
 // check the request is the one on their own screen, and requests expire after REQ_TTL seconds.
 
-import { DEMO_TOKEN } from "./auth";
 import { botToken, Ctx, isDemoAutoLogin, isLocalDemo, ownerId, setS, tzOffset } from "./config";
 import { InlineKeyboard, sendTgText, tg } from "./telegram";
 import { fmtLocal } from "./timeutil";
@@ -18,8 +17,9 @@ import { json, now, randomToken, safeEq, sha256 } from "./utils";
 
 const REQ_TTL = 300;
 const SESSION_DAYS = 30;
-/** Requests any browser may create in 10 minutes (each costs a few D1 rows). */
-const MAX_REQ_10MIN = 30;
+/** Requests one address / everyone may create in 10 minutes. Per address, so a stranger can't lock the owner out. */
+const MAX_REQ_IP = 15;
+const MAX_REQ_ALL = 300;
 /** Pushes to Telegram: this one is a notification to the owner, so keep it tight. */
 const PUSH_GAP = 20;
 const MAX_PUSH_HOUR = 10;
@@ -101,7 +101,7 @@ export async function handleLoginCallback(c: Ctx, act: string, id: string, msg?:
   } else if (act === "a") {
     await c.env.DB.prepare("UPDATE login_requests SET status='approved' WHERE id=? AND status='pending'").bind(id).run();
     toast = "Đã xác nhận";
-    line = `Đã cho phép đăng nhập · ${deviceLabel(r.ua)} · ${r.ip || "?"}\nKhông phải bạn? Đăng xuất trên web ngay.`;
+    line = `Đã cho phép đăng nhập · ${deviceLabel(r.ua)} · ${r.ip || "?"}\nKhông phải bạn? Nhắn /logout để đăng xuất mọi thiết bị.`;
   } else {
     await c.env.DB.prepare("UPDATE login_requests SET status='denied' WHERE id=? AND status='pending'").bind(id).run();
     toast = "Đã từ chối";
@@ -111,10 +111,19 @@ export async function handleLoginCallback(c: Ctx, act: string, id: string, msg?:
   return toast;
 }
 
-/** Bot `/logout`: revoke every web session created through Telegram. */
+/** Bot `/logout`: revoke every web session. */
 export async function revokeSessions(c: Ctx): Promise<number> {
   const r = await c.env.DB.prepare("DELETE FROM sessions").run();
   return r.meta.changes ?? 0;
+}
+
+/** New web session; only its hash is stored. */
+export async function createSession(c: Ctx, ua: string, ip: string): Promise<string> {
+  const token = SESSION_PREFIX + randomToken(40);
+  const t = now();
+  await c.env.DB.prepare("INSERT INTO sessions(token_hash,label,created,last_used,expires) VALUES(?,?,?,?,?)")
+    .bind(await sha256(token), `${deviceLabel(ua)} · ${ip}`.slice(0, 120), t, t, t + SESSION_DAYS * 86400).run();
+  return token;
 }
 
 /** Is `token` a live session? Refreshes last_used at most hourly. */
@@ -145,7 +154,7 @@ export async function authApi(req: Request, c: Ctx, url: URL): Promise<Response>
 
   if (p === "/api/auth/demo" && req.method === "POST") {
     if (!isLocalDemo(req, c)) return json({ error: "Chỉ khả dụng khi chạy local demo" }, 403);
-    return json({ ok: true, token: DEMO_TOKEN });
+    return json({ ok: true, token: "demo_local" });
   }
 
   if (p === "/api/auth/tg/start" && req.method === "POST") {
@@ -153,8 +162,10 @@ export async function authApi(req: Request, c: Ctx, url: URL): Promise<Response>
     const b = (await req.json().catch(() => ({}))) as { push?: boolean };
     const t = now();
     await db.prepare("DELETE FROM login_requests WHERE created < ?").bind(t - 86400).run();
-    const recent = await db.prepare("SELECT COUNT(*) n FROM login_requests WHERE created > ?").bind(t - 600).first<{ n: number }>();
-    if ((recent?.n ?? 0) >= MAX_REQ_10MIN) return json({ error: "Quá nhiều yêu cầu, thử lại sau ít phút" }, 429);
+    const from = req.headers.get("cf-connecting-ip") ?? "";
+    const recent = await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(ip=?),0) mine FROM login_requests WHERE created > ?")
+      .bind(from, t - 600).first<{ n: number; mine: number }>();
+    if ((recent?.mine ?? 0) >= MAX_REQ_IP || (recent?.n ?? 0) >= MAX_REQ_ALL) return json({ error: "Quá nhiều yêu cầu, thử lại sau ít phút" }, 429);
     if (b.push) {
       const p = await pushAllowed(c, t);
       if (p) return json({ error: p }, 429);
@@ -199,11 +210,7 @@ export async function authApi(req: Request, c: Ctx, url: URL): Promise<Response>
     // Hand out the session exactly once.
     const done = await db.prepare("UPDATE login_requests SET status='done' WHERE id=? AND status='approved'").bind(r.id).run();
     if (!done.meta.changes) return json({ status: "used" });
-    const token = SESSION_PREFIX + randomToken(40);
-    const t = now();
-    await db.prepare("INSERT INTO sessions(token_hash,label,created,last_used,expires) VALUES(?,?,?,?,?)")
-      .bind(await sha256(token), `${deviceLabel(r.ua)} · ${r.ip}`.slice(0, 120), t, t, t + SESSION_DAYS * 86400).run();
-    return json({ status: "ok", token });
+    return json({ status: "ok", token: await createSession(c, r.ua, r.ip) });
   }
 
   if (p === "/api/auth/logout" && req.method === "POST") {

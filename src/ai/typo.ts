@@ -113,19 +113,16 @@ const TELEX_ALIASES: Record<string, string> = {
   nap: "nạp",
   năp: "nạp",
   them: "thêm",
-  thèm: "thêm",
   cong: "cộng",
   rut: "rút",
   rụt: "rút",
   // connectors
   tu: "từ",
-  tù: "từ",
   vao: "vào",
   vo: "vô",
   bang: "bằng",
   dung: "dùng",
   den: "đến",
-  toi: "tới",
   // money words
   tien: "tiền",
   mat: "mặt",
@@ -136,10 +133,8 @@ const TELEX_ALIASES: Record<string, string> = {
   mawjt: "mặt",
   ngan: "ngân",
   hang: "hàng",
-  no: "nợ",
   tra: "trả",
   xoa: "xóa",
-  sua: "sửa",
   nho: "nhớ",
   quen: "quên",
   nhac: "nhắc",
@@ -193,14 +188,23 @@ function fixToken(tok: string): string {
   const trail = tok.slice(lead.length + bare.length);
   if (!bare) return tok;
 
+  const low = bare.toLowerCase();
   const folded = foldVn(bare);
-  if (TELEX_ALIASES[folded]) return lead + TELEX_ALIASES[folded] + trail;
+  // A word typed with diacritics is a real word ("mặt", "cộng", "chuyện"): only listed slips are fixed,
+  // plus broken accents on "chuyển".
+  if (folded !== low) {
+    const slip = TELEX_ALIASES[low]
+      ?? (folded === "chuyen" && !/^(?:chuyện|chuyến|chuyên)$/.test(low.normalize("NFC")) ? "chuyển" : undefined);
+    return slip ? lead + slip + trail : tok;
+  }
+  if (TELEX_ALIASES[low]) return lead + TELEX_ALIASES[low] + trail;
+
+  // One letter off in a short word is usually another word ("mai" → "mặt", "nay" → "nạp", "cho" → "chi").
+  if (low === "no" || low === "sua") return tok; // "ăn no", "mua sua" (sữa); "tra no" is handled as a phrase
+  if (low.length < 5 && !TOKEN_DICT.some((d) => foldVn(d) === low)) return tok;
 
   const hit = fuzzyPick(bare, TOKEN_DICT);
-  // A word typed with diacritics is a real word ("điện", "triệu"): only fix its accents
-  // ("chuyẻn" → "chuyển"), never swap it for a different word ("điện" → "đến").
-  const accented = folded !== bare.toLowerCase();
-  if (hit && (!accented || foldVn(hit) === folded)) return lead + hit + trail;
+  if (hit) return lead + hit + trail;
   return tok;
 }
 
@@ -244,6 +248,21 @@ export function normalizeManageText(text: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+/** Words that say "a wallet" without saying which one. */
+const GENERIC_WALLET = /^(?:vi|the|tien|card|wallet)$/;
+
+/**
+ * Does one name contain the other? Whole words only, except that a longer alias may sit inside a word
+ * ("bank" in "techcombank"). "ví tiết kiệm" must not match a wallet whose alias is just "ví".
+ */
+export function walletNameOverlap(a: string, b: string): boolean {
+  const [long, short] = a.length >= b.length ? [foldVn(a), foldVn(b)] : [foldVn(b), foldVn(a)];
+  if (!short) return false;
+  if (long === short) return true;
+  if (GENERIC_WALLET.test(short)) return false;
+  return ` ${long} `.includes(` ${short} `) || (short.length >= 4 && !short.includes(" ") && long.includes(short));
+}
+
 /**
  * Fuzzy-match a wallet hint against names + aliases (diacritics/typos tolerant).
  * Returns best wallet id/name score, or null.
@@ -267,9 +286,11 @@ export function fuzzyMatchWalletHint(
   // Longest alias first for includes checks
   cands.sort((a, b) => b.alias.length - a.alias.length);
 
-  // Exact / includes on folded forms
+  // Exact on folded forms first ("momo" is an alias of one wallet and part of another's name), then includes
+  const exact = cands.find((c) => c.alias === h);
+  if (exact) return { id: exact.id, name: exact.name, score: 0 };
   for (const c of cands) {
-    if (h === c.alias || h.includes(c.alias) || c.alias.includes(h)) {
+    if (walletNameOverlap(h, c.alias)) {
       return { id: c.id, name: c.name, score: 0 };
     }
   }

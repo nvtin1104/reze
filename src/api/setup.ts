@@ -146,21 +146,21 @@ async function runChecks(c: Ctx, url: URL) {
   // Cron is declared in wrangler.toml [triggers]; heartbeat written each scheduled() tick.
   const lastCron = Number(c.s.cron_last_ms || 0);
   const ageMs = lastCron ? Date.now() - lastCron : 0;
-  if (lastCron && ageMs <= 3 * 60 * 1000) {
+  if (lastCron && ageMs <= 5 * 60 * 1000) {
     add("cron", "Cron nhắc việc", true, `Đang chạy (heartbeat ${Math.max(1, Math.round(ageMs / 1000))}s trước)`);
   } else if (lastCron) {
     add(
       "cron",
       "Cron nhắc việc",
-      true,
-      `Đã gắn * * * * * trên Worker; heartbeat cũ (${Math.round(ageMs / 60000)} phút trước) — thường ổn sau deploy`,
+      false,
+      `Ngừng chạy ${Math.round(ageMs / 60000)} phút rồi: nhắc việc không được gửi. Kiểm tra Cron Triggers của Worker trên Cloudflare`,
     );
   } else {
     add(
       "cron",
       "Cron nhắc việc",
-      true,
-      "Đã khai báo [triggers] crons = [\"* * * * *\"] khi deploy; đợi tối đa ~1 phút để có heartbeat",
+      null,
+      "Chưa thấy chạy lần nào. Sau khi deploy đợi khoảng 1 phút rồi kiểm tra lại (chạy local thì không có cron)",
     );
   }
 

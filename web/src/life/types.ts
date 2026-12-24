@@ -45,6 +45,7 @@ export type CategoryStat = {
   diff: number;
   pct: number;
   tx_count: number;
+  budget: number;
 };
 
 export type LifeSummary = {
@@ -67,7 +68,7 @@ export type DashboardData = {
   summary: LifeSummary;
   expenses: Expense[];
   transfers: Transfer[];
-  meta: { categories: string[] };
+  meta: { categories: string[]; default_wallet_id: number | null };
 };
 
 /** Reze Second Café harmonized chart palette */

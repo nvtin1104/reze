@@ -5,6 +5,8 @@ import { Avatar, useProfiles } from "../profile";
 
 type Msg = { id: number; dir: "in" | "out"; src: string; text: string; ts: number; file_id: number | null; file_name: string | null; file_size: number | null };
 
+const OFFLINE = "Mất kết nối, đang thử lại…";
+
 export function Chat({ active = true }: { active?: boolean }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -12,6 +14,9 @@ export function Chat({ active = true }: { active?: boolean }) {
   const [file, setFile] = useState<{ id: number; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [more, setMore] = useState(false); // older messages exist
+  const [askConfirm, setAskConfirm] = useState(false);
+  const opened = useRef(false);
   const last = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -22,14 +27,36 @@ export function Chat({ active = true }: { active?: boolean }) {
   const merge = (add: Msg[]) =>
     setMsgs((cur) => {
       const ids = new Set(cur.map((m) => m.id));
-      const next = [...cur, ...add.filter((m) => !ids.has(m.id))];
+      const next = [...cur, ...add.filter((m) => !ids.has(m.id))].sort((a, b) => a.id - b.id);
       last.current = Math.max(last.current, ...next.map((m) => m.id), 0);
       return next;
     });
 
   const poll = async () => {
     if (streaming.current) return;
-    try { const r = await api<{ messages: Msg[] }>(`/api/messages?after=${last.current}`); if (r.messages.length) merge(r.messages); } catch {}
+    try {
+      if (!opened.current) {
+        const r = await api<{ messages: Msg[]; more: boolean }>("/api/messages?before=latest");
+        opened.current = true;
+        setMore(r.more);
+        merge(r.messages);
+      } else {
+        const r = await api<{ messages: Msg[] }>(`/api/messages?after=${last.current}`);
+        if (r.messages.length) merge(r.messages);
+      }
+      setErr((e) => (e === OFFLINE ? "" : e));
+    } catch { setErr(OFFLINE); }
+  };
+  const older = async () => {
+    const el = box.current;
+    const fromBottom = el ? el.scrollHeight - el.scrollTop : 0;
+    try {
+      const r = await api<{ messages: Msg[]; more: boolean }>(`/api/messages?before=${msgs[0]?.id ?? 0}`);
+      setMore(r.more);
+      merge(r.messages);
+      // Keep the message being read where it was.
+      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - fromBottom; });
+    } catch (e) { setErr((e as Error).message); }
   };
   // Poll only while the Chat tab AND browser tab are visible; catch up immediately on return.
   useEffect(() => {
@@ -40,12 +67,12 @@ export function Chat({ active = true }: { active?: boolean }) {
     document.addEventListener("visibilitychange", onVis);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
   }, [active]);
-  useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [msgs.length, draft]);
+  useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [msgs[msgs.length - 1]?.id, draft, askConfirm]);
 
-  const send = async () => {
-    const t = text.trim();
+  const send = async (quick?: string) => {
+    const t = (quick ?? text).trim();
     if ((!t && !file) || busy) return;
-    setBusy(true); setErr(""); setText(""); streaming.current = true;
+    setBusy(true); setErr(""); setAskConfirm(false); if (!quick) setText(""); streaming.current = true;
     const f = file; setFile(null);
     try {
       const res = await fetch("/api/messages", {
@@ -68,7 +95,7 @@ export function Chat({ active = true }: { active?: boolean }) {
           const data = JSON.parse(p.match(/data: (.*)$/m)?.[1] ?? "null");
           if (ev === "user") merge([data.message]);
           else if (ev === "delta") setDraft((d) => d + data.t);
-          else if (ev === "ai") { setDraft(""); merge([data.message]); }
+          else if (ev === "ai") { setDraft(""); merge([data.message]); setAskConfirm(Boolean(data.confirm)); }
         }
       }
     } catch (e) { setErr((e as Error).message); }
@@ -83,7 +110,7 @@ export function Chat({ active = true }: { active?: boolean }) {
     (e.target as HTMLInputElement).value = "";
   };
 
-  const clear = async () => { if (confirm("Xóa toàn bộ hội thoại?")) { await api("/api/messages", { method: "DELETE" }); setMsgs([]); } };
+  const clear = async () => { if (confirm("Xóa toàn bộ hội thoại?")) { try { await api("/api/messages", { method: "DELETE" }); setMsgs([]); setMore(false); setAskConfirm(false); } catch (e) { setErr((e as Error).message); } } };
 
   const grow = (el: HTMLTextAreaElement) => { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; };
   useEffect(() => { if (!text && input.current) input.current.style.height = ""; }, [text]);
@@ -105,6 +132,7 @@ export function Chat({ active = true }: { active?: boolean }) {
             <div class="muted">Hỏi AI bất cứ điều gì — cứ nhắn bình thường.</div>
           </div>
         )}
+        {more && <button class="ghost" style="align-self:center" onClick={older}>Xem tin cũ hơn</button>}
         {msgs.map((m, i) => {
           const prev = msgs[i - 1];
           const day = dayLabel(m.ts);
@@ -131,6 +159,12 @@ export function Chat({ active = true }: { active?: boolean }) {
             </div>
           </>);
         })}
+        {askConfirm && !busy && (
+          <div class="row" style="gap:8px;padding-left:40px">
+            <button class="primary" onClick={() => send("có")}>Xác nhận</button>
+            <button onClick={() => send("không")}>Hủy</button>
+          </div>
+        )}
         {draft && <div class="row-msg theirs"><span class="avatar">{botAv}</span><div class="bubble"><div class="text">{clean(draft)}</div></div></div>}
         {busy && !draft && <div class="row-msg theirs"><span class="avatar">{botAv}</span><div class="bubble typing"><i /><i /><i /></div></div>}
       </div>
@@ -142,7 +176,7 @@ export function Chat({ active = true }: { active?: boolean }) {
           <textarea ref={input} value={text} rows={1} placeholder="Nhắn tin cho trợ lý…"
             onInput={(e) => { const el = e.target as HTMLTextAreaElement; setText(el.value); grow(el); }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
-          <button class="primary send-btn" onClick={send} disabled={busy || (!text.trim() && !file)} aria-label="Gửi"><Icon name="send" size={18} /></button>
+          <button class="primary send-btn" onClick={() => send()} disabled={busy || (!text.trim() && !file)} aria-label="Gửi"><Icon name="send" size={18} /></button>
         </div>
       </div>
     </div>

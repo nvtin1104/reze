@@ -1,7 +1,8 @@
 import { synthesize } from "../ai/audio";
 import { VOICE_REPLY_DISABLED } from "../ai/chat";
 import { aiErrorText, MODEL_PRESETS } from "../ai/models";
-import { aiReply, aiStream, testReply, Turn } from "../ai/chat";
+import { tryManageMessage } from "../ai/actions";
+import { aiReply, aiStream, managedText, testReply, Turn } from "../ai/chat";
 import { addMemories, afterReply, clearSummary, deleteMemory, listMemories } from "../ai/memory";
 import { aiProcessNote, NoteAiAction } from "../ai/parse";
 import { FIXED_USER_NAME, REZE } from "../ai/personas/reze";
@@ -14,7 +15,7 @@ import {
 import { MsgRow, saveMsg } from "../messages";
 import { createNote, deleteNote, getNote, listNotes, NoteView, purgeNote, restoreNote, updateNote } from "../notes";
 import { avatar, profiles } from "../profile";
-import { sendTgAudio, tg } from "../telegram";
+import { sendTgAudio, STREAM_ABOVE, streamDocument, tg } from "../telegram";
 import { createTodo, deleteTodo, getTodo, listTodos, purgeTodo, restoreTodo, TodoFilter, updateTodo } from "../todos";
 import { guessMime, json, now, safeDecode, safeName, toBase64 } from "../utils";
 import { lifeApi } from "./life";
@@ -86,12 +87,18 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
       const r = await db.prepare("SELECT COALESCE(MAX(id),0) id FROM messages").first<{ id: number }>();
       return json({ messages: [], last_id: r?.id ?? 0 });
     }
+    const cols = `SELECT m.id,m.dir,m.src,m.text,m.ts,m.file_id,f.name file_name,f.size file_size,f.mime file_mime
+       FROM messages m LEFT JOIN files f ON f.id=m.file_id`;
+    // ?before=<id> (or before=latest): the newest page of what came earlier, for opening the chat and scrolling back.
+    const before = url.searchParams.get("before");
+    if (before !== null) {
+      const limit = 60;
+      const { results } = await db.prepare(`${cols} WHERE m.id<? ORDER BY m.id DESC LIMIT ?`)
+        .bind(before === "latest" ? Number.MAX_SAFE_INTEGER : Number(before) || 0, limit + 1).all();
+      return json({ messages: results.slice(0, limit).reverse(), more: results.length > limit });
+    }
     const after = Number(url.searchParams.get("after") ?? 0);
-    const { results } = await db.prepare(
-      `SELECT m.id,m.dir,m.src,m.text,m.ts,m.file_id,f.name file_name,f.size file_size,f.mime file_mime
-       FROM messages m LEFT JOIN files f ON f.id=m.file_id
-       WHERE m.id>? ORDER BY m.id ASC LIMIT 200`,
-    ).bind(after).all();
+    const { results } = await db.prepare(`${cols} WHERE m.id>? ORDER BY m.id ASC LIMIT 200`).bind(after).all();
     return json({ messages: results });
   }
 
@@ -103,16 +110,29 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
 
     const userMsg = await saveMsg(c, owner, "in", "web", text, fileId);
     const aiEnabled = Boolean(text) && getS(c, "ai_enabled") === "1";
+    // Same pipeline as Telegram: "chi 45k phở" is booked here too, not just talked about.
+    const manage = async () => {
+      const managed = text && !text.startsWith("/") ? await tryManageMessage(c, text) : null;
+      if (!managed) return null;
+      const message = await saveMsg(c, owner, "out", "ai", await managedText(c, managed));
+      c.bg?.(afterReply(c));
+      return { message, confirm: Boolean(managed.needConfirm) };
+    };
 
     if (b.stream) {
       const { readable, writable } = new TransformStream();
       const writer = writable.getWriter();
       const enc = new TextEncoder();
-      const sendEv = (ev: string, data: unknown) => writer.write(enc.encode(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
-      (async () => {
+      // The work goes on when the browser is closed: what was asked for is still written and answered.
+      const sendEv = (ev: string, data: unknown) => writer.write(enc.encode(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {});
+      const work = (async () => {
         try {
           await sendEv("user", { message: userMsg });
-          if (aiEnabled) {
+          const managed = await manage().catch((e) => (console.error("web manage", e), { message: null, confirm: false }));
+          if (managed) {
+            await sendEv("ai", managed.message ? managed
+              : { message: await saveMsg(c, owner, "out", "system", "Em xử lý bị lỗi rồi. Anh xem lại sổ trước khi gửi lại nha.") });
+          } else if (aiEnabled) {
             let partial = "";
             try {
               const full = await aiStream(c, async (t) => { partial += t; await sendEv("delta", { t }); });
@@ -136,12 +156,15 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
           await writer.close().catch(() => {});
         }
       })();
+      c.bg?.(work);
       return new Response(readable, {
         headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform" },
       });
     }
 
     const created: MsgRow[] = [userMsg];
+    const managed = await manage();
+    if (managed) return json({ ok: true, messages: [...created, managed.message], confirm: managed.confirm });
     if (aiEnabled) {
       try {
         const reply = await aiReply(c);
@@ -193,22 +216,35 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
     // The desktop app always sends octet-stream: infer from the extension so images preview on the web.
     const ct = (req.headers.get("content-type") ?? "").split(";")[0].trim();
     const mime = ct && ct !== "application/octet-stream" ? ct : guessMime(name);
-    const buf = await req.arrayBuffer();
-    if (buf.byteLength === 0) return json({ error: "Tệp rỗng" }, 400);
-    if (buf.byteLength > 50 * 1024 * 1024) return json({ error: "Tệp quá lớn (tối đa 50MB)" }, 413);
+    const tooBig = () => json({ error: "Tệp quá lớn (tối đa 50MB)" }, 413);
+    const announced = Number(req.headers.get("content-length") ?? 0);
+    if (announced > 50 * 1024 * 1024) return tooBig();
 
     const key = `out/${Date.now()}-${safeName(name)}`;
-    await c.env.FILES.put(key, buf, { httpMetadata: { contentType: mime } });
+    let buf: ArrayBuffer | null = null;
+    let size: number;
+    if (announced > STREAM_ABOVE && req.body) {
+      size = (await c.env.FILES.put(key, req.body, { httpMetadata: { contentType: mime } })).size;
+    } else {
+      buf = await req.arrayBuffer();
+      size = buf.byteLength;
+      if (!size) return json({ error: "Tệp rỗng" }, 400);
+      if (size > 50 * 1024 * 1024) return tooBig();
+      await c.env.FILES.put(key, buf, { httpMetadata: { contentType: mime } });
+    }
 
     let tgOk = false;
     let tgErr: string | null = null;
     if (toTg) {
       try {
-        const fd = new FormData();
-        fd.append("chat_id", owner);
-        if (caption) fd.append("caption", caption.slice(0, 1024));
-        fd.append("document", new Blob([buf], { type: mime }), name);
-        const r = await tg(c, "sendDocument", fd);
+        const send = () => {
+          const fd = new FormData();
+          fd.append("chat_id", owner);
+          if (caption) fd.append("caption", caption.slice(0, 1024));
+          fd.append("document", new Blob([buf!], { type: mime }), name);
+          return tg(c, "sendDocument", fd);
+        };
+        const r = await (buf ? send() : streamDocument(c, owner, key, name, mime, caption));
         tgOk = r.ok;
         if (!r.ok) tgErr = r.description ?? "telegram error";
       } catch (e) {
@@ -222,12 +258,12 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
 
     const ts = now();
     const row = await db.prepare("INSERT INTO files(r2_key,name,mime,size,dir,chat_id,ts) VALUES(?,?,?,?,'out',?,?)")
-      .bind(key, name, mime, buf.byteLength, owner, ts).run();
+      .bind(key, name, mime, size, owner, ts).run();
     const fileId = row.meta.last_row_id as number;
     const msgRow = toTg && !silent ? await saveMsg(c, owner, "in", src, caption, fileId) : null;
     return json({
       ok: true, id: fileId, tg_ok: tgOk, tg_error: tgErr,
-      file: { id: fileId, name, mime, size: buf.byteLength, dir: "out", ts }, message: msgRow,
+      file: { id: fileId, name, mime, size, dir: "out", ts }, message: msgRow,
     });
   }
 
@@ -292,7 +328,7 @@ export async function api(req: Request, c: Ctx, url: URL): Promise<Response> {
     const rawView = url.searchParams.get("view") ?? "active";
     const view: NoteView = rawView === "archive" || rawView === "trash" ? rawView : "active";
     const color = url.searchParams.get("color") ?? "";
-    return json({ notes: await listNotes(c, url.searchParams.get("q") ?? "", 150, view, color) });
+    return json({ notes: await listNotes(c, url.searchParams.get("q") ?? "", 150, view, color), tz: tzOffset(c) });
   }
   if (p === "/api/notes" && method === "POST") {
     const b = (await req.json()) as { title?: string; body?: string; kind?: string; color?: string; pinned?: boolean; file_ids?: number[] };

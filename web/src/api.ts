@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 const KEY = "reze_tok";
 export const token = {
@@ -33,6 +33,20 @@ export async function fileUrl(id: number, inline = true): Promise<string> {
   const res = await fetch(`/api/files/${id}${inline ? "?inline=1" : ""}`, { headers: { authorization: `Bearer ${token.get()}` } });
   if (!res.ok) throw new Error("Không tải được tệp");
   return URL.createObjectURL(await res.blob());
+}
+
+/** Download a picture only when its placeholder (the returned ref) is about to be seen. */
+export function useFileUrl(id: number) {
+  const box = useRef<any>(null);
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let url = "", gone = false;
+    const get = () => fileUrl(id).then((u) => { if (gone) URL.revokeObjectURL(u); else { url = u; setSrc(u); } }).catch(() => {});
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); get(); } }, { rootMargin: "300px" });
+    if (box.current) io.observe(box.current); else get();
+    return () => { gone = true; io.disconnect(); if (url) URL.revokeObjectURL(url); setSrc(""); };
+  }, [id]);
+  return [box, src] as const;
 }
 
 export async function openFile(id: number, name: string) {

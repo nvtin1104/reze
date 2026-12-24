@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, fmtTs, inputToTs, tsToInput, uploadFile } from "../api";
 import { Icon } from "../Icon";
+import { LoadError, toast } from "../toast";
 import { Att, Attachments } from "./Attachments";
 import { CardImages, colorClass, ColorPicker, ImageThumb, KEEP_COLORS, NoteColor } from "./KeepToolbar";
 
@@ -44,7 +45,7 @@ const readLayout = (): "grid" | "list" => {
   try { return localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "grid"; } catch { return "grid"; }
 };
 
-export function Todos({ onGo }: { onGo: (tab: string) => void }) {
+export function Todos({ active = true, onGo }: { active?: boolean; onGo: (tab: string) => void }) {
   const [list, setList] = useState<Todo[]>([]);
   const [filter, setFilter] = useState("open");
   const [q, setQ] = useState("");
@@ -54,6 +55,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
   const [ed, setEd] = useState<Edit | null>(null);
   const [paletteId, setPaletteId] = useState<number | null>(null);
   const [err, setErr] = useState("");
+  const [loadErr, setLoadErr] = useState("");
 
   // Quick reminder composer
   const [compOpen, setCompOpen] = useState(false);
@@ -74,11 +76,11 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
     const params = new URLSearchParams({ filter, q });
     if (colorFilter) params.set("color", colorFilter);
     api<{ todos: Todo[]; tz: number }>(`/api/todos?${params.toString()}`)
-      .then((r) => { setList(r.todos); setTz(r.tz); })
-      .catch((e) => setErr(e.message));
+      .then((r) => { setList(r.todos); setTz(r.tz); setLoadErr(""); })
+      .catch((e) => setLoadErr(e.message));
   };
 
-  useEffect(() => { load(); }, [filter, q, colorFilter]);
+  useEffect(() => { if (active) load(); }, [filter, q, colorFilter, active]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setEd(null); setPaletteId(null); } };
     window.addEventListener("keydown", onKey);
@@ -212,6 +214,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
       await api(`/api/todos/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE" });
       if (ed?.id === id) setEd(null);
       load();
+      if (!purge) toast("Đã chuyển vào thùng rác", () => restore(id));
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -404,6 +407,7 @@ export function Todos({ onGo }: { onGo: (tab: string) => void }) {
       )}
 
       {err && <div class="err">{err}</div>}
+      {loadErr && <LoadError text={loadErr} onRetry={load} />}
 
       {/* Ô tạo nhanh Lời nhắc kiểu Keep */}
       {!isSpecial && (

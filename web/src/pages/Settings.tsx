@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { MODEL_PRESETS } from "../../../src/ai/presets";
 import { api } from "../api";
 import { Icon } from "../Icon";
 import { Avatar, Profiles, reloadProfiles, useProfiles } from "../profile";
@@ -10,33 +11,6 @@ type Vals = Record<string, string | boolean>;
 type Field = {
   key: string; label: string; hint?: string; kind?: "text" | "area" | "bool" | "number" | "select";
   presets?: string[]; options?: [string, string][];
-};
-
-/** Presets mirror src/ai/models.ts — first option is the recommended default. */
-const MODEL_OPTIONS: Record<string, [string, string][]> = {
-  model_chat: [
-    ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Llama 3.3 70B — tốt nhất"],
-    ["@cf/meta/llama-3.1-8b-instruct-fp8-fast", "Llama 3.1 8B — nhanh, rẻ"],
-    ["@cf/meta/llama-3.2-3b-instruct", "Llama 3.2 3B — siêu rẻ"],
-  ],
-  model_vision: [
-    ["@cf/meta/llama-3.2-11b-vision-instruct", "Llama 3.2 11B Vision — tốt nhất"],
-  ],
-  model_audio: [
-    ["@cf/openai/whisper-large-v3-turbo", "Whisper Large v3 Turbo — tốt nhất"],
-    ["@cf/openai/whisper", "Whisper — nhẹ hơn"],
-  ],
-  model_parse: [
-    ["@cf/meta/llama-3.1-8b-instruct-fp8-fast", "Llama 3.1 8B — tốt cho tiếng Việt"],
-    ["@cf/meta/llama-3.2-3b-instruct", "Llama 3.2 3B — rẻ (dễ lỗi dấu)"],
-  ],
-  model_embed: [
-    ["@cf/baai/bge-m3", "BGE-M3 — đa ngữ / Vectorize"],
-    ["@cf/baai/bge-base-en-v1.5", "BGE base EN — chỉ tiếng Anh"],
-  ],
-  model_tts: [
-    ["@cf/deepgram/aura-2-en", "Aura-2 EN — Deepgram (thay MeloTTS)"],
-  ],
 };
 
 const AURA_VOICES: [string, string][] = [
@@ -56,12 +30,12 @@ const PANES: Record<string, { title: string; fields: Field[] }> = {
   models: {
     title: "Model AI",
     fields: [
-      { key: "model_chat", label: "Chat / trả lời", hint: "Mặc định: model tốt nhất", kind: "select", options: MODEL_OPTIONS.model_chat },
-      { key: "model_vision", label: "Hiểu ảnh", hint: "Chỉ chạy khi cần", kind: "select", options: MODEL_OPTIONS.model_vision },
-      { key: "model_audio", label: "Âm thanh → chữ (STT)", kind: "select", options: MODEL_OPTIONS.model_audio },
-      { key: "model_tts", label: "Chữ → giọng Reze (TTS)", kind: "select", options: MODEL_OPTIONS.model_tts },
-      { key: "model_parse", label: "Tách việc/giờ (web)", kind: "select", options: MODEL_OPTIONS.model_parse },
-      { key: "model_embed", label: "Embedding (RAG / Vectorize)", kind: "select", options: MODEL_OPTIONS.model_embed },
+      { key: "model_chat", label: "Chat / trả lời", hint: "Mặc định: model tốt nhất", kind: "select", options: MODEL_PRESETS.model_chat },
+      { key: "model_vision", label: "Hiểu ảnh", hint: "Chỉ chạy khi cần", kind: "select", options: MODEL_PRESETS.model_vision },
+      { key: "model_audio", label: "Âm thanh → chữ (STT)", kind: "select", options: MODEL_PRESETS.model_audio },
+      { key: "model_tts", label: "Chữ → giọng Reze (TTS)", kind: "select", options: MODEL_PRESETS.model_tts },
+      { key: "model_parse", label: "Tách việc/giờ (web)", kind: "select", options: MODEL_PRESETS.model_parse },
+      { key: "model_embed", label: "Embedding (RAG / Vectorize)", kind: "select", options: MODEL_PRESETS.model_embed },
     ],
   },
   features: {

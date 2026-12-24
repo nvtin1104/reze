@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, token, useHash } from "./api";
+import { api, ApiError, token, useHash } from "./api";
 import { Icon, IconName, Logo } from "./Icon";
 import { Chat } from "./pages/Chat";
 import { Files } from "./pages/Files";
@@ -10,6 +10,7 @@ import { TgLogin } from "./pages/TgLogin";
 import { Todos } from "./pages/Todos";
 import { Avatar, useProfiles } from "./profile";
 import { RezePet } from "./RezePet";
+import { Toasts } from "./toast";
 
 function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
   const [pw, setPw] = useState("");
@@ -43,9 +44,13 @@ function Login({ onOk, loggedOut }: { onOk: () => void; loggedOut: boolean }) {
   const submit = async (e: Event) => {
     e.preventDefault();
     setBusy(true); setErr("");
-    token.set(pw.trim());
-    try { await api("/api/settings"); onOk(); }
-    catch (x) { token.clear(); setErr((x as Error).message === "unauthorized" ? "Sai mật khẩu, vui lòng thử lại." : (x as Error).message); }
+    try {
+      // The browser keeps a session, not the password.
+      const r = await api<{ token: string }>("/api/auth/password", { method: "POST", json: { password: pw } });
+      token.set(r.token);
+      onOk();
+    }
+    catch (x) { setErr((x as Error).message); }
     finally { setBusy(false); }
   };
   return (
@@ -124,7 +129,9 @@ export function App() {
     const s = await api<SetupState>("/api/setup/state");
     setSt(s);
     if (!token.get()) { setAuthed(false); return; }
-    try { await api("/api/settings"); setAuthed(true); } catch { setAuthed(false); }
+    // Only a refused token means "logged out"; a dropped connection must not throw the owner out.
+    try { await api("/api/settings"); setAuthed(true); }
+    catch (e) { if ((e as ApiError).status === 401) setAuthed(false); else throw e; }
   };
   useEffect(() => { refresh().catch(() => setSt({ error: true } as any)); }, []);
   useEffect(() => {
@@ -164,14 +171,14 @@ export function App() {
   const seen = (k: string) => visited.current.has(k);
 
   if (!st || authed === null) return <div class="center"><div class="hero"><Logo size={56} /><p style="margin-top:14px">Đang tải…</p></div></div>;
-  if ((st as any).error) return <div class="center"><div class="err">Không kết nối được Worker.</div></div>;
+  if ((st as any).error) return <div class="center"><div class="err">Không kết nối được máy chủ.</div><button class="primary" onClick={() => location.reload()}>Thử lại</button></div>;
 
   // First run only asks for an admin password; bot setup lives in Settings and never blocks the app.
   if (!st.has_admin) return <Setup st={st} onChange={refresh} />;
   if (!authed) return <Login onOk={() => { setLoggedOut(false); refresh(); }} loggedOut={loggedOut} />;
 
   // The pet only roams signed-in pages. It keeps the same slot so switching workspaces does not restart it.
-  const withPet = (page: preact.JSX.Element) => <>{page}<RezePet /></>;
+  const withPet = (page: preact.JSX.Element) => <>{page}<RezePet /><Toasts /></>;
   if (cur === "life" && (sub === "wallets" || sub === "stats")) {
     return withPet(<LazyLife sub={sub} onSub={(s) => go(`life/${s}`)} onBack={() => go("today/spend")} />);
   }
@@ -254,17 +261,17 @@ export function App() {
           )}
           {seen("notes") && (
             <div class={`page-pane ${cur === "notes" ? "is-active" : ""}`} aria-hidden={cur !== "notes"}>
-              <div class="page-constrain"><Notes onGo={go} /></div>
+              <div class="page-constrain"><Notes active={cur === "notes"} onGo={go} /></div>
             </div>
           )}
           {seen("todos") && (
             <div class={`page-pane ${cur === "todos" ? "is-active" : ""}`} aria-hidden={cur !== "todos"}>
-              <div class="page-constrain"><Todos onGo={go} /></div>
+              <div class="page-constrain"><Todos active={cur === "todos"} onGo={go} /></div>
             </div>
           )}
           {seen("files") && (
             <div class={`page-pane ${cur === "files" ? "is-active" : ""}`} aria-hidden={cur !== "files"}>
-              <div class="page-constrain"><Files /></div>
+              <div class="page-constrain"><Files active={cur === "files"} /></div>
             </div>
           )}
           {seen("settings") && (

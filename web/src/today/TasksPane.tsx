@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, fmtTs } from "../api";
 import { Icon } from "../Icon";
 import { burstConfetti, haptic } from "./confetti";
+import { LoadError, toast } from "../toast";
 import { SwipeItem } from "./SwipeItem";
 import { TodayTodo } from "./TodayTasks";
 
@@ -21,7 +22,7 @@ export function TasksPane({
 
   const load = () => {
     api<{ todos: TodayTodo[]; tz: number }>(`/api/todos?filter=${filter}`)
-      .then((r) => { setList(r.todos); setTz(r.tz); })
+      .then((r) => { setList(r.todos); setTz(r.tz); setErr(""); })
       .catch((e) => setErr((e as Error).message));
   };
 
@@ -35,15 +36,18 @@ export function TasksPane({
       burstConfetti(r.left + r.width / 2, r.top);
       haptic(16);
     }
-    await api(`/api/todos/${t.id}`, { method: "PUT", json: { done: !t.done } });
+    try { await api(`/api/todos/${t.id}`, { method: "PUT", json: { done: !t.done } }); }
+    catch (e) { toast("Chưa lưu được: " + (e as Error).message); return; }
     onChanged();
     load();
   };
 
   const remove = async (t: TodayTodo) => {
-    await api(`/api/todos/${t.id}`, { method: "DELETE" });
+    try { await api(`/api/todos/${t.id}`, { method: "DELETE" }); }
+    catch (e) { toast("Chưa xóa được: " + (e as Error).message); return; }
     onChanged();
     load();
+    toast(`Đã xóa "${t.title}"`, async () => { await api(`/api/todos/${t.id}/restore`, { method: "POST" }); onChanged(); load(); });
   };
 
   return (
@@ -56,9 +60,9 @@ export function TasksPane({
           <button type="button" class={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>
         ))}
       </div>
-      {err && <div class="err">{err}</div>}
+      {err && <LoadError text={err} onRetry={load} />}
       <div class="bento-cell" style="padding:6px 10px">
-        {list.length === 0 ? (
+        {list.length === 0 && err ? null : list.length === 0 ? (
           <div class="empty">Không có công việc</div>
         ) : list.map((t) => (
           <SwipeItem key={t.id} onDelete={() => remove(t)}>
