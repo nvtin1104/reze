@@ -1,0 +1,40 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "reze-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "reze-demo",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev:demo"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "reze-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev:web",
+        "--port",
+        "5174"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "reze-thumbs",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/reze-thumbs.mjs"
+      ],
+      "port": 5173,
+      "autoPort": false
+    }
+  ]
+}
